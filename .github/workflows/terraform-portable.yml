@@ -87,7 +87,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          terraform workspace select "$TERRAFORM_WORKSPACE" || terraform workspace new "$TERRAFORM_WORKSPACE"
+          terraform workspace select -or-create "$TERRAFORM_WORKSPACE"
 
       - name: Terraform Validate
         working-directory: ${{ env.TERRAFORM_DIR }}
