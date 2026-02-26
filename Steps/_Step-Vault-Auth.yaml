@@ -1,0 +1,58 @@
+parameters:
+  - name: environment
+    type: string
+  - name: vault_role_id
+    type: string
+    default: $(PUBLISH_VAULT_ROLE_ID)
+  - name: vault_role_name
+    type: string
+    default: $(PUBLISH_VAULT_ROLE_NAME)
+  - name: vault_secret_id
+    type: string
+    default: $(PUBLISH_VAULT_SECRET_ID)
+  - name: use_new_vault
+    type: boolean
+    default: false
+  - name: skip_aws_auth
+    type: boolean
+    default: false
+  - name: use_auth_vault_v2
+    type: boolean
+    default: false
+  - name: vault_service_endpoint
+    type: string
+    default: ''
+  - name: build_agent_role
+    type: string
+    default: ''
+  - name: vault_login_command
+    type: string
+    default: ''
+  - name: fail_if_no_vault_token
+    type: boolean
+    default: false
+
+steps:
+  - bash: |
+      set -euo pipefail
+
+      if [[ -n "${{ parameters.vault_login_command }}" ]]; then
+        # Allow callers to fully control auth behavior in a portable way.
+        eval "${{ parameters.vault_login_command }}"
+      elif [[ -n "${VAULT_ADDR:-}" && -n "${{ parameters.vault_role_id }}" && -n "${{ parameters.vault_secret_id }}" ]]; then
+        if command -v vault >/dev/null 2>&1; then
+          token="$(vault write -field=token auth/approle/login role_id='${{ parameters.vault_role_id }}' secret_id='${{ parameters.vault_secret_id }}')"
+          echo "##vso[task.setvariable variable=VAULT_TOKEN;issecret=true]${token}"
+          echo "Vault auth completed using AppRole."
+        else
+          echo "Vault CLI not found; skipping AppRole auth."
+        fi
+      else
+        echo "Vault auth inputs not fully set (VAULT_ADDR/role_id/secret_id); skipping."
+      fi
+
+      if [[ "${{ parameters.fail_if_no_vault_token }}" == "true" && -z "${VAULT_TOKEN:-}" ]]; then
+        echo "fail_if_no_vault_token=true but VAULT_TOKEN is empty."
+        exit 1
+      fi
+    displayName: Vault Authentication (Portable)

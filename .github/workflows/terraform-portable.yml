@@ -1,0 +1,95 @@
+name: Terraform Portable
+
+on:
+  workflow_dispatch:
+    inputs:
+      terraform_directory:
+        description: Terraform working directory
+        type: string
+        default: publish/terraform
+      terraform_version:
+        description: Terraform version
+        type: string
+        default: "1.8.5"
+      workspace:
+        description: Terraform workspace
+        type: string
+        default: dev
+      backend_config_key:
+        description: Optional backend key override
+        type: string
+        default: ""
+      tf_vars:
+        description: "Optional extra terraform args (example: -var-file=env/dev.tfvars)"
+        type: string
+        default: ""
+      apply:
+        description: Apply after plan
+        type: boolean
+        default: false
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  terraform:
+    runs-on: ubuntu-latest
+    env:
+      TF_IN_AUTOMATION: true
+      TF_INPUT: false
+      TERRAFORM_DIR: ${{ inputs.terraform_directory }}
+      TERRAFORM_WORKSPACE: ${{ inputs.workspace }}
+      TERRAFORM_EXTRA_ARGS: ${{ inputs.tf_vars }}
+      AWS_ROLE_TO_ASSUME: ${{ secrets.AWS_ROLE_TO_ASSUME }}
+      AWS_REGION: ${{ secrets.AWS_REGION }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ inputs.terraform_version }}
+
+      - name: Configure AWS Credentials (Optional OIDC)
+        if: ${{ env.AWS_ROLE_TO_ASSUME != '' }}
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ env.AWS_ROLE_TO_ASSUME }}
+          aws-region: ${{ env.AWS_REGION || 'us-east-1' }}
+
+      - name: Terraform Init
+        working-directory: ${{ env.TERRAFORM_DIR }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          init_cmd=(terraform init -no-color)
+          if [[ -n "${{ inputs.backend_config_key }}" ]]; then
+            init_cmd+=("-backend-config=key=${{ inputs.backend_config_key }}")
+          fi
+          "${init_cmd[@]}"
+
+      - name: Terraform Workspace
+        working-directory: ${{ env.TERRAFORM_DIR }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          terraform workspace select "$TERRAFORM_WORKSPACE" || terraform workspace new "$TERRAFORM_WORKSPACE"
+
+      - name: Terraform Validate
+        working-directory: ${{ env.TERRAFORM_DIR }}
+        run: terraform validate -no-color
+
+      - name: Terraform Plan
+        working-directory: ${{ env.TERRAFORM_DIR }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          terraform plan -no-color -out=tfplan ${TERRAFORM_EXTRA_ARGS}
+
+      - name: Terraform Apply
+        if: ${{ inputs.apply }}
+        working-directory: ${{ env.TERRAFORM_DIR }}
+        run: terraform apply -no-color -auto-approve tfplan

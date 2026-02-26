@@ -1,0 +1,58 @@
+parameters:
+  - name: aws_eks_cluster_name
+    type: string
+    default: ""
+  - name: aws_region
+    type: string
+    default: "us-east-1"
+  - name: clean_file
+    type: boolean
+    default: true
+  - name: kubernetes_config_file
+    type: string
+    default: $(System.DefaultWorkingDirectory)/kubeconfig
+  - name: kubernetes_skip_tls_verify
+    type: boolean
+    default: false
+  - name: output_var
+    default: kubernetes_config_file
+    type: string
+  - name: service_connection_kubernetes
+    type: string
+    default: ""
+  - name: step_name
+    default: kubeconfig_generate
+    type: string
+
+steps:
+  - bash: |
+      set -euo pipefail
+
+      cfg='${{ parameters.kubernetes_config_file }}'
+      mkdir -p "$(dirname "$cfg")"
+
+      if [[ '${{ parameters.clean_file }}' == 'true' ]]; then
+        rm -f "$cfg"
+      fi
+
+      if [[ -n '${{ parameters.aws_eks_cluster_name }}' ]]; then
+        aws eks update-kubeconfig --name '${{ parameters.aws_eks_cluster_name }}' --region '${{ parameters.aws_region }}' --kubeconfig "$cfg"
+      elif [[ -n "${KUBECONFIG:-}" && -f "${KUBECONFIG}" ]]; then
+        cp "${KUBECONFIG}" "$cfg"
+      else
+        echo "No portable kubeconfig source available."
+        echo "Set aws_eks_cluster_name or provide custom_kubeconfig_steps/KUBECONFIG."
+        exit 1
+      fi
+
+      if [[ '${{ parameters.kubernetes_skip_tls_verify }}' == 'true' ]]; then
+        current_ctx="$(KUBECONFIG="$cfg" kubectl config current-context)"
+        KUBECONFIG="$cfg" kubectl config set-cluster "$current_ctx" --insecure-skip-tls-verify=true >/dev/null
+      fi
+
+      context="$(KUBECONFIG="$cfg" kubectl config current-context)"
+      echo "##vso[task.setvariable variable=kubernetes_config_file;isOutput=true]$cfg"
+      echo "##vso[task.setvariable variable=kubernetes_config_context;isOutput=true]$context"
+      echo "Generated kubeconfig at $cfg with context $context"
+    name: ${{ parameters.step_name }}
+    displayName: Generate Kubeconfig (Portable)

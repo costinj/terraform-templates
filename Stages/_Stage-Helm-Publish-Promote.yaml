@@ -1,0 +1,387 @@
+parameters:
+  - name: agent_pool
+    type: string
+    default: linux
+  - name: service_connection_suffix
+    type: string
+    default: ""
+  - name: artifactory_server
+    default: registry.example.local
+    type: string
+  - name: base_namespace
+    type: string
+  - name: build_id
+    default: $(Build.BuildId)
+    type: string
+  - name: build_repository_name
+    default: $(Build.Repository.Name)
+    type: string
+  - name: clusters
+    type: object
+  - name: docker_artifactory_repository
+    type: string
+  - name: docker_ecr_repository
+    type: string
+    default: ''
+  - name: service_specific_environment
+    type: string
+  - name: environment
+    type: string
+    values:
+      - dev
+      - tst
+      - prd
+  - name: helm_chart_directory
+    type: string
+  - name: helm_target
+    type: string
+  - name: helm_timeout
+    default: 300000
+    type: string
+    displayName: The total time (ms) to wait for validation to complete successfully before failing
+  - name: helm_version
+    default: 3.1.2
+    type: string
+    values:
+      - 3.1.2
+      - 3.8.1
+      - 3.13.3
+  - name: service_connection_artifactory
+    type: string
+    default: ''
+  - name: aws_region
+    type: string
+    default: ''
+  - name: service_name
+    type: string
+    default: ''
+  - name: additional_images
+    type: object
+    default: []
+  - name: is_argo
+    type: boolean
+    default: true
+  - name: istioEnabled
+    type: boolean
+    default: true
+  - name: use_new_vault
+    type: boolean
+    default: false
+  - name: enable_vault_auth
+    type: boolean
+    default: true
+  - name: custom_auth_steps
+    type: stepList
+    default: []
+  - name: is_cron_job
+    type: boolean
+    default: false
+  - name: additionalVars
+    type: object
+    default: []
+  - name: ecr_env
+    type: boolean
+    default: false
+  - name: neo_smoke_test_projects
+    type: string
+    default: ''
+  - name: neo_smoke_test_remote_uri
+    type: string
+    default: 'localhost' #to make it fail fast if not specified
+  - name: neo_smoke_test_vault_secret
+    type: boolean
+    default: false
+  - name: neo_smoke_test_vault_secret_paths
+    type: object
+    default:
+    - name: ''
+      secret_path: ''
+  - name: neo_smoke_test_continue_on_error
+    type: boolean
+    default: true
+  - name: neo_smoke_test_arguments
+    type: string
+    default: '-c Release --no-build'
+  - name: neo_smoke_test_environments #allow setting specific environments to run smoke tests, defaults to all
+    type: object
+    default:
+      - dev
+      - tst
+      - prd
+  - name: dotnet_sdk_version
+    type: string
+    default: '6.0.x'
+  - name: argo_debug
+    type: boolean
+    default: false
+  - name: enable_artifactory_tasks
+    type: boolean
+    default: true
+  - name: custom_image_pull_steps
+    type: stepList
+    default: []
+  - name: custom_image_push_steps
+    type: stepList
+    default: []
+  - name: custom_kubeconfig_steps
+    type: stepList
+    default: []
+  - name: smoke_test_nuget_variable_group
+    type: string
+    default: ''
+
+stages:
+  - ${{ each cluster in parameters.clusters }}:
+    - stage:
+      displayName: stg_${{ parameters.environment }} ${{ upper(cluster) }} Publish
+      jobs:
+        - deployment: job_${{ parameters.environment }}_${{ replace(cluster, '-', '_') }}_publish
+          workspace:
+            clean: all
+          environment: ${{ parameters.service_specific_environment }}-publish
+          displayName: ${{ parameters.environment }} ${{ upper(cluster) }} Publish
+          variables:
+            - name: helm_target
+              value: ${{ parameters.helm_target }}
+            - name: environment
+              value: ${{ parameters.environment }}
+            - name: DATACENTER
+              value: "1"
+            - name: KUBE_CLUSTER_NAME
+              value: ${{ cluster }}
+            - ${{ if eq(parameters.environment, 'dev') }}:
+              - name: devtstprd
+                value: dev
+            - ${{ if eq(parameters.environment, 'tst') }}:
+              - name: devtstprd
+                value: tst
+            - ${{ if eq(parameters.environment, 'prd') }}:
+              - name: devtstprd
+                value: prd
+            - ${{ if gt(length(parameters.additionalVars), '0') }}:
+              - ${{ each var in parameters.additionalVars }}:
+                - name: ${{ var.name }}
+                  value: ${{ var.value }}
+          pool: ${{ parameters.agent_pool }}
+          strategy:
+            runOnce:
+              deploy:
+                steps:
+                  - checkout: self
+                  - bash: |
+                      printenv | grep SCHE
+                      data=$(echo ${{ cluster }} | cut -d '-' -f1)
+                      echo "##vso[task.setvariable variable=DATACENTER;]${data:2:6}"
+                      echo "##vso[task.setvariable variable=AWS_REGION;]${{ parameters.aws_region }}"
+                    displayName: SetDatacenterVar
+                  - ${{ if gt(length(parameters.custom_auth_steps), 0) }}:
+                    - ${{ parameters.custom_auth_steps }}
+                  - ${{ if and(eq(parameters.enable_vault_auth, true), eq(length(parameters.custom_auth_steps), 0), gt(length(parameters.aws_region), 0)) }}:
+                    - template: ../Steps/_Step-Vault-Auth.yaml
+                      parameters:
+                        environment: ${{ parameters.environment }}
+                    - bash: |
+                        account=$(aws sts get-caller-identity --query Account --output text)
+                        echo "##vso[task.setVariable variable=AWS_ACCOUNT_ID]$account"
+                      name: Set_Account_ID
+                  - ${{ if gt(length(parameters.custom_image_pull_steps), 0) }}:
+                    - ${{ parameters.custom_image_pull_steps }}
+                  - ${{ if and(eq(length(parameters.custom_image_pull_steps), 0), eq(parameters.enable_artifactory_tasks, true), gt(length(parameters.service_connection_artifactory), 0)) }}:
+                    - template: ../Steps/_Step-Docker-Pull.yaml
+                      parameters:
+                        artifactory_server: ${{ parameters.artifactory_server }}
+                        build_id: ${{ parameters.build_id }}
+                        build_repository_name: ${{ parameters.build_repository_name }}
+                        docker_artifactory_repository: ${{ parameters.docker_artifactory_repository }}
+                        service_connection_artifactory: ${{ parameters.service_connection_artifactory }}
+                        service_name: ${{ parameters.service_name }}
+
+                  - ${{ if gt(length(parameters.docker_ecr_repository), 0) }}:
+                    - ${{ if and(eq(parameters.enable_vault_auth, true), eq(length(parameters.custom_auth_steps), 0)) }}:
+                      - template: ../Steps/_Step-Vault-Auth.yaml
+                        parameters:
+                          environment: ${{ parameters.environment }}
+                          use_new_vault: ${{ parameters.use_new_vault }}
+                    - ${{ if gt(length(parameters.custom_image_push_steps), 0) }}:
+                      - ${{ parameters.custom_image_push_steps }}
+                    - ${{ if and(eq(length(parameters.custom_image_push_steps), 0), eq(parameters.enable_artifactory_tasks, true)) }}:
+                      - template: ../Steps/_Step-Docker-Push.yaml
+                        parameters:
+                          artifactory_server: ${{ parameters.artifactory_server }}
+                          aws_region: ${{ parameters.aws_region }}
+                          build_id: ${{ parameters.build_id }}
+                          build_repository_name: ${{ parameters.build_repository_name }}
+                          docker_artifactory_repository: ${{ parameters.docker_artifactory_repository }}
+                          docker_ecr_repository: ${{ parameters.docker_ecr_repository }}
+                          service_name: ${{ parameters.service_name }}
+                          environment: ${{ parameters.environment }}
+                          ecr_env: ${{ parameters.ecr_env }}
+                  - ${{ if gt(length(parameters.custom_kubeconfig_steps), 0) }}:
+                    - ${{ parameters.custom_kubeconfig_steps }}
+                  - ${{ if eq(length(parameters.custom_kubeconfig_steps), 0) }}:
+                    - template: ../Steps/_Step-Kubernetes-Generate-Config.yaml
+                      parameters:
+                        ${{ if or(contains(cluster, 'use1'), contains(cluster, 'usw2'), contains(cluster, 'euw1')) }}:
+                          aws_eks_cluster_name: ${{ cluster }}
+                          service_connection_kubernetes: ""
+                          ${{ if contains(cluster, 'use1') }}:
+                            aws_region: "us-east-1"
+                          ${{ if contains(cluster, 'usw2') }}:
+                            aws_region: "us-west-2"
+                          ${{ if contains(cluster, 'euw1') }}:
+                            aws_region: "eu-west-1"
+                        ${{ if or(contains(cluster, '01'), contains(cluster, '02'), contains(cluster, '04')) }}:
+                          service_connection_kubernetes: ${{ cluster }}${{ parameters.service_connection_suffix }}
+                        step_name: stp_kubeconfig_generate
+                  - template: ../Steps/_Step-Helm-Install.yaml
+                    parameters:
+                      helm_version: ${{ parameters.helm_version }}
+                  - bash: |
+                      set -euo pipefail
+                      find '${{ parameters.helm_chart_directory }}' -type f \( -name '*.yaml' -o -name '*.yml' \) -print0 | while IFS= read -r -d '' f; do
+                        tmp="${f}.tmp"
+                        envsubst < "$f" > "$tmp"
+                        mv "$tmp" "$f"
+                      done
+                    displayName: EnvSubst Helm Value Files (Portable)
+                  - bash: |
+                      value_files=( ${{ parameters.helm_chart_directory }}/values/${{ parameters.environment }}.yaml )
+                      value_files+=( ${{ parameters.helm_chart_directory }}/values/${{ cluster }}.yaml )
+                      values_arg=""
+                      for f in "${value_files[@]}"; do
+                        echo "Looking for '${f}'" >&2
+                        if [ -f "${f}" ]; then
+                          echo "Adding '${f}' to args" >&2
+                          values_arg="${values_arg} ,${f}"
+                        fi
+                      done
+                      echo "##vso[task.setvariable variable=result;isOutput=true]${values_arg}"
+                    name: helm_values_filter
+                  - bash: |
+                      set -euo pipefail
+                      value_files=( '${{ parameters.helm_chart_directory }}/values.yaml' )
+                      IFS=',' read -r -a extra_files <<< "$(helm_values_filter.result)"
+                      for f in "${extra_files[@]}"; do
+                        f="${f## }"
+                        if [[ -n "$f" && -f "$f" ]]; then
+                          value_files+=("$f")
+                        fi
+                      done
+
+                      value_args=()
+                      for f in "${value_files[@]}"; do
+                        value_args+=( -f "$f" )
+                      done
+
+                      KUBECONFIG="$(stp_kubeconfig_generate.kubernetes_config_file)" helm upgrade --install '${{ parameters.helm_target }}' '${{ parameters.helm_chart_directory }}' \
+                        --namespace '${{ parameters.base_namespace }}' --create-namespace --wait --timeout '${{ parameters.helm_timeout }}ms' "${value_args[@]}"
+                    displayName: Invoke Helm (Portable)
+    - ${{ if parameters.is_argo }}:
+      - ${{ if gt(length(parameters.neo_smoke_test_projects), 0) }}:
+        - ${{ if containsValue(parameters.neo_smoke_test_environments, parameters.environment) }}: #pick specific environments
+          - stage:
+            displayName: Smoke test preview lane
+            jobs:
+            - job: job_${{ parameters.environment }}_${{ replace(cluster, '-', '_') }}_smoke_test
+              displayName: ${{ upper(parameters.environment) }} Smoke test preview lane
+              pool: ${{ parameters.agent_pool }}
+              variables:
+                - ${{ if gt(length(parameters.smoke_test_nuget_variable_group), 0) }}:
+                  - group: ${{ parameters.smoke_test_nuget_variable_group }}
+              steps:
+              - ${{ if parameters.neo_smoke_test_vault_secret }}:
+                - template: ../Steps/_Step-Vault-Secret-Env.yaml
+                  parameters:
+                    environment: ${{ parameters.environment }}
+                    vault_secret_paths: ${{ parameters.neo_smoke_test_vault_secret_paths }}
+              # A similar Neo smoke testing implementation exists in ../Pipelines/_Pipeline-Terraform-Neo-ECS-ALB.yaml for ECS deployments
+              - template: ../Steps/_Step-DotNet-Install.yaml
+                parameters:
+                  version: ${{ parameters.dotnet_sdk_version }}
+              - template: ../Steps/_Step-DotNet-Command.yaml
+                parameters:
+                  arguments: -c Release
+                  command: build
+                  projects: ${{ parameters.neo_smoke_test_projects }}
+              - script: |
+                  declare -A environments=(
+                    [dev]='dev'
+                    [tst]='tst'
+                    [prd]='prd'
+                  )
+                  export environment=${environments["${{ parameters.environment }}"]}
+                  echo "##vso[task.setvariable variable=NEO_ENVIRONMENT;]$environment"
+
+                  echo "##vso[task.setvariable variable=IntegrationTestingOptions__ExpectedReleaseId;]${BUILD_SOURCEBRANCHNAME}-${BUILD_BUILDID}" # Don't need to include $(System.JobAttempt) here since the smoke tests are independent of the publish step
+
+                  beforeEnvironmentReplacement=${{ parameters.neo_smoke_test_remote_uri }}
+                  export remote_uri=${beforeEnvironmentReplacement/ENVIRONMENT/${{ parameters.environment }}}
+                  echo $remote_uri
+                  echo "##vso[task.setvariable variable=IntegrationTestingOptions__RemoteUri;]$remote_uri"
+
+                  echo "##vso[task.setvariable variable=IntegrationTestingOptions__LaneSelectionHeaderValue;]preview" #Always hit the preview lane
+              - template: ../Steps/_Step-DotNet-Command.yaml
+                parameters:
+                  arguments: ${{ parameters.neo_smoke_test_arguments }}
+                  command: test
+                  projects: ${{ parameters.neo_smoke_test_projects }}
+                  continue_on_error: ${{ parameters.neo_smoke_test_continue_on_error }}
+      - stage:
+        displayName: stg_${{ parameters.environment }} ${{ upper(cluster) }} Promote
+        jobs:
+          - deployment: job_${{ parameters.environment }}_${{ replace(cluster, '-', '_') }}_promote
+            environment: ${{ parameters.service_specific_environment }}-promote
+            displayName: ${{ parameters.environment }} ${{ upper(cluster) }} Promote
+            variables:
+              - name: helm_target
+                value: ${{ parameters.helm_target }}
+              - name: environment
+                value: ${{ parameters.environment }}
+              - name: DATACENTER
+                value: "1"
+            pool: ${{ parameters.agent_pool }}
+            strategy:
+              runOnce:
+                deploy:
+                  steps:
+                    - checkout: self
+                    - bash: |
+                        data=$(echo ${{ cluster }} | cut -d '-' -f1)
+                        echo "##vso[task.setvariable variable=DATACENTER;isoutput=true]${data:2:6}"
+                      displayName: Set Datacenter Variable
+                    - ${{ if gt(length(parameters.custom_auth_steps), 0) }}:
+                      - ${{ parameters.custom_auth_steps }}
+                    - ${{ if and(eq(parameters.enable_vault_auth, true), eq(length(parameters.custom_auth_steps), 0), gt(length(parameters.aws_region), 0)) }}:
+                      - template: ../Steps/_Step-Vault-Auth.yaml
+                        parameters:
+                          environment: ${{ parameters.environment }}
+                          use_new_vault: ${{ parameters.use_new_vault }}
+                      - bash: |
+                          account=$(aws sts get-caller-identity --query Account --output text)
+                          echo "##vso[task.setVariable variable=AWS_ACCOUNT_ID]$account"
+                        name: Set_Account_ID
+                    - ${{ if gt(length(parameters.custom_kubeconfig_steps), 0) }}:
+                      - ${{ parameters.custom_kubeconfig_steps }}
+                    - ${{ if eq(length(parameters.custom_kubeconfig_steps), 0) }}:
+                      - template: ../Steps/_Step-Kubernetes-Generate-Config.yaml
+                        parameters:
+                          ${{ if or(contains(cluster, 'use1'), contains(cluster, 'usw2'), contains(cluster, 'euw1')) }}:
+                            aws_eks_cluster_name: ${{ cluster }}
+                            service_connection_kubernetes: ${{ cluster }}
+                            ${{ if contains(cluster, 'use1') }}:
+                              aws_region: "us-east-1"
+                            ${{ if contains(cluster, 'usw2') }}:
+                              aws_region: "us-west-2"
+                            ${{ if contains(cluster, 'euw1') }}:
+                              aws_region: "eu-west-1"
+                          ${{ if or(contains(cluster, '01'), contains(cluster, '02'), contains(cluster, '04')) }}:
+                            service_connection_kubernetes: ${{ cluster }}${{ parameters.service_connection_suffix }}
+                          step_name: stp_kubeconfig_generate
+                    - bash: |
+                        set -euo pipefail
+                        if kubectl argo rollouts version >/dev/null 2>&1; then
+                          KUBECONFIG="$(stp_kubeconfig_generate.kubernetes_config_file)" kubectl argo rollouts promote '${{ parameters.helm_target }}' -n '${{ parameters.base_namespace }}'
+                        else
+                          echo "Argo Rollouts plugin not found; skipping promote command."
+                        fi
+                      displayName: Argo Rollouts Promote (Portable)

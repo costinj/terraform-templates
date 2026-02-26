@@ -1,0 +1,40 @@
+parameters:
+  - name: artifactory_server
+    default: registry.example.local
+    type: string
+  - name: build_id
+    default: $(Build.BuildId)
+    type: string
+  - name: build_repository_name
+    default: $(Build.Repository.Name)
+    type: string
+  - name: docker_artifactory_repository
+    type: string
+  - name: service_connection_artifactory
+    type: string
+  - name: service_name
+    type: string
+    default: ''
+  - name: registry_username
+    type: string
+    default: '$(DOCKER_REGISTRY_USERNAME)'
+  - name: registry_password
+    type: string
+    default: '$(DOCKER_REGISTRY_PASSWORD)'
+
+steps:
+  - bash: |
+      set -euo pipefail
+
+      if [[ -n "${{ parameters.registry_username }}" && -n "${{ parameters.registry_password }}" ]]; then
+        echo "${{ parameters.registry_password }}" | docker login '${{ parameters.artifactory_server }}' -u '${{ parameters.registry_username }}' --password-stdin
+      fi
+
+      image='${{ parameters.artifactory_server }}/${{ parameters.docker_artifactory_repository }}/${{ parameters.build_repository_name }}:${{ parameters.build_id }}'
+      if [[ -n '${{ parameters.service_name }}' ]]; then
+        image='${{ parameters.artifactory_server }}/${{ parameters.docker_artifactory_repository }}/${{ parameters.build_repository_name }}-${{ parameters.service_name }}:${{ parameters.build_id }}'
+      fi
+
+      docker pull "$image"
+      echo "Pulled $image"
+    displayName: Docker Pull (Portable)

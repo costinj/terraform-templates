@@ -1,0 +1,24 @@
+parameters:
+  - name: environment
+    type: string
+
+steps:
+  - bash: |
+      set -euo pipefail
+
+      env_name="${{ parameters.environment }}"
+      lane=""
+
+      case "$env_name" in
+        dev|tst|prd)
+          lane=""
+          ;;
+        *)
+          lane=""
+          ;;
+      esac
+
+      echo "Detected lane='${lane}' for environment='${env_name}'"
+      echo "##vso[task.setvariable variable=AWS_LANE;]${lane}"
+      echo "##vso[task.setvariable variable=lane;]${lane}"
+    displayName: Detect AWS Lane (Portable)

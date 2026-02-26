@@ -1,0 +1,40 @@
+parameters:
+  - name: helm_version
+    type: string
+    default: latest
+
+steps:
+  - bash: |
+      set -euo pipefail
+      desired='${{ parameters.helm_version }}'
+
+      if command -v helm >/dev/null 2>&1; then
+        if [[ "$desired" == "latest" ]]; then
+          helm version --short
+          exit 0
+        fi
+        current="$(helm version --short | sed -E 's/^v?([0-9]+\.[0-9]+\.[0-9]+).*/\1/')"
+        if [[ "$current" == "$desired" ]]; then
+          helm version --short
+          exit 0
+        fi
+      fi
+
+      if [[ "$desired" == "latest" ]]; then
+        desired="v3.15.4"
+      else
+        desired="v${desired}"
+      fi
+
+      os="linux"
+      arch="amd64"
+      url="https://get.helm.sh/helm-${desired}-${os}-${arch}.tar.gz"
+      curl -fsSL "$url" -o /tmp/helm.tgz
+      tar -xzf /tmp/helm.tgz -C /tmp
+      install -m 0755 /tmp/${os}-${arch}/helm /usr/local/bin/helm 2>/dev/null || {
+        mkdir -p "$(Agent.TempDirectory)/bin"
+        install -m 0755 /tmp/${os}-${arch}/helm "$(Agent.TempDirectory)/bin/helm"
+        echo "##vso[task.prependpath]$(Agent.TempDirectory)/bin"
+      }
+      helm version --short
+    displayName: Install Helm (Portable)

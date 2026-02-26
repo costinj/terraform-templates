@@ -1,0 +1,121 @@
+parameters:
+  - name: agent_pool
+    type: string
+  - name: aws_role_variable_group
+    type: string
+  - name: environment
+    type: string
+  - name: extra_variables
+    type: object
+    default: { }
+  - name: terraform_directory
+    type: string
+  - name: terraform_variables_string
+    type: string
+    default: ''
+  - name: terraform_version
+    type: string
+  - name: vault_auth_variable_group
+    type: string
+    default: ''
+  - name: enable_vault_auth
+    type: boolean
+    default: true
+  - name: custom_auth_steps
+    type: stepList
+    default: []
+  - name: pipeline_artifacts
+    type: object
+    default: []
+  - name: service_name
+    type: string
+    default: ''
+  - name: lane
+    type: string
+    default: ''
+  - name: terraform_state_filename
+    type: string
+    default: ''
+  - name: terraform_state_filename_decorator
+    type: string
+    default: ''
+  - name: use_auth_vault_v2
+    type: boolean
+    default: false
+  - name: vault_service_endpoint
+    type: string
+    default: ''
+  - name: build_agent_role
+    type: string
+    default: ''
+  - name: backend_config_key
+    type: string
+    default: ''
+  - name: detect_lane
+    type: boolean
+    default: false
+  - name: pre_terraform_steps
+    type: stepList
+    default: []
+  - name: skip_aws_alias_lookup
+    type: boolean
+    default: false
+  - name: shallow_clone
+    type: boolean
+    default: false
+
+jobs:
+  - job: job_${{ parameters.environment }}_terraform_plan
+    displayName: ${{ upper(parameters.environment) }} Terraform Plan
+    pool: ${{ parameters.agent_pool }}
+    variables:
+      - group: ${{ parameters.aws_role_variable_group }}
+      - ${{ if and(eq(parameters.enable_vault_auth, true), gt(length(parameters.vault_auth_variable_group), 0)) }}:
+        - group: ${{ parameters.vault_auth_variable_group }}
+      - name: ENVIRONMENT
+        value: ${{ parameters.environment }}
+      - ${{ each var in parameters.extra_variables }}:
+        - name: ${{ upper(var.key) }}
+          value: ${{ var.value }}
+    steps:
+      - ${{ if eq(parameters.shallow_clone, true )}}:
+        - checkout: self
+          fetchDepth: 1
+
+      - ${{ if gt(length(parameters.custom_auth_steps), 0) }}:
+        - ${{ parameters.custom_auth_steps }}
+
+      - ${{ if and(eq(parameters.enable_vault_auth, true), eq(length(parameters.custom_auth_steps), 0), eq(parameters.use_auth_vault_v2, false)) }}:
+        - template: ../Steps/_Step-Vault-Auth.yaml
+          parameters:
+            environment: ${{ parameters.environment }}
+            
+      - ${{ if and(eq(parameters.enable_vault_auth, true), eq(length(parameters.custom_auth_steps), 0), eq(parameters.use_auth_vault_v2, true)) }}:
+        - template: ../Steps/_Step-Vault-Auth.yaml
+          parameters:
+            environment: ${{ parameters.environment }}
+            use_auth_vault_v2: true
+            vault_service_endpoint: ${{ parameters.vault_service_endpoint }}
+            build_agent_role: ${{ parameters.build_agent_role }}
+
+      - ${{ if eq(parameters.detect_lane, true) }}:
+        - template: ../Steps/_Step-AWS-Lane-Detect.yaml
+          parameters:
+            environment: ${{ parameters.environment }}
+
+      - ${{ parameters.pre_terraform_steps }}
+
+      - template: ../Steps/_Step-Terraform-Command.yaml
+        parameters:
+          command: plan
+          environment: ${{ parameters.environment }}
+          lane: ${{ parameters.lane }}
+          pipeline_artifacts: ${{ parameters.pipeline_artifacts }}
+          service_name: ${{ parameters.service_name }}
+          terraform_directory: ${{ parameters.terraform_directory }}
+          terraform_variables_string: ${{ parameters.terraform_variables_string }}
+          terraform_version: ${{ parameters.terraform_version }}
+          terraform_state_filename: ${{ parameters.terraform_state_filename }}
+          terraform_state_filename_decorator: ${{ parameters.terraform_state_filename_decorator }}
+          backend_config_key: ${{ parameters.backend_config_key }}
+          skip_aws_alias_lookup: ${{ parameters.skip_aws_alias_lookup }}
