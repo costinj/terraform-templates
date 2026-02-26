@@ -5,11 +5,6 @@ This repo is a portability-focused subset for:
 - Helm generic pipeline flow
 - GitHub Actions Terraform execution (`.github/workflows/terraform-portable.yml`)
 
-## No Private Extensions
-
-Templates were rewritten to avoid private/custom Azure DevOps extensions.
-They now rely on built-in tasks and shell-based steps.
-
 ## Required Tooling (Agent/Runner)
 
 For Azure DevOps self-hosted agents and local validation:
@@ -74,5 +69,5 @@ Current templates are now normalized to this 3-environment model.
 
 ## Notes
 
-- Default registry host is now neutral (`registry.example.local`); set it to your actual registry.
+- Default registry host is neutral (`registry.example.local`); set it to your actual registry.
 - If Argo Rollouts plugin is not installed, promote step skips with a clear message.
