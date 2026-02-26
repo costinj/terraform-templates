@@ -1,6 +1,10 @@
 name: Terraform Portable
 
 on:
+  pull_request:
+    paths:
+      - ".github/workflows/terraform-portable.yml"
+      - "publish/terraform/**"
   workflow_dispatch:
     inputs:
       terraform_directory:
@@ -19,6 +23,10 @@ on:
         description: Optional backend key override
         type: string
         default: ""
+      backend_disabled:
+        description: Disable backend for testing (uses -backend=false)
+        type: boolean
+        default: true
       tf_vars:
         description: "Optional extra terraform args (example: -var-file=env/dev.tfvars)"
         type: string
@@ -34,6 +42,7 @@ permissions:
 
 jobs:
   terraform:
+    if: ${{ github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
     env:
       TF_IN_AUTOMATION: true
@@ -66,7 +75,9 @@ jobs:
         run: |
           set -euo pipefail
           init_cmd=(terraform init -no-color)
-          if [[ -n "${{ inputs.backend_config_key }}" ]]; then
+          if [[ "${{ inputs.backend_disabled }}" == "true" ]]; then
+            init_cmd+=("-backend=false")
+          elif [[ -n "${{ inputs.backend_config_key }}" ]]; then
             init_cmd+=("-backend-config=key=${{ inputs.backend_config_key }}")
           fi
           "${init_cmd[@]}"
@@ -76,7 +87,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          terraform workspace select "$TERRAFORM_WORKSPACE" || terraform workspace new "$TERRAFORM_WORKSPACE"
+          terraform workspace select -or-create "$TERRAFORM_WORKSPACE"
 
       - name: Terraform Validate
         working-directory: ${{ env.TERRAFORM_DIR }}
@@ -87,9 +98,45 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          terraform plan -no-color -out=tfplan ${TERRAFORM_EXTRA_ARGS}
+          extra=()
+          if [[ -n "${TERRAFORM_EXTRA_ARGS}" ]]; then
+            # shellcheck disable=SC2206
+            extra=(${TERRAFORM_EXTRA_ARGS})
+          fi
+          terraform plan -no-color -out=tfplan "${extra[@]}"
 
       - name: Terraform Apply
         if: ${{ inputs.apply }}
         working-directory: ${{ env.TERRAFORM_DIR }}
         run: terraform apply -no-color -auto-approve tfplan
+
+  terraform_pr:
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    env:
+      TF_IN_AUTOMATION: true
+      TF_INPUT: false
+      TERRAFORM_DIR: publish/terraform
+      TERRAFORM_WORKSPACE: default
+      TERRAFORM_EXTRA_ARGS: ""
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.8.5"
+
+      - name: Terraform Init (No Backend)
+        working-directory: ${{ env.TERRAFORM_DIR }}
+        run: terraform init -no-color -backend=false
+
+      - name: Terraform Validate
+        working-directory: ${{ env.TERRAFORM_DIR }}
+        run: terraform validate -no-color
+
+      - name: Terraform Plan
+        working-directory: ${{ env.TERRAFORM_DIR }}
+        run: terraform plan -no-color
