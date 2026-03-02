@@ -1,73 +1,76 @@
-# Terraform Templates (Portable)
+# Terraform Templates (Portable Trim)
 
-This repo is a portability-focused subset for:
-- Terraform generic pipeline flow
-- Helm generic pipeline flow
-- GitHub Actions Terraform execution (`.github/workflows/terraform-portable.yml`)
+This repo is trimmed to a Terraform + Helm pipeline path with portability hooks for Azure DevOps and GitHub Actions.
 
-## Required Tooling (Agent/Runner)
+## Current Scope
 
-For Azure DevOps self-hosted agents and local validation:
-- `bash`
-- `curl`
-- `jq`
-- `unzip`
-- `docker`
-- `terraform` (auto-install attempted in step if missing)
-- `helm` (auto-install attempted in step if missing)
-- `kubectl`
-- `aws` CLI (when using AWS auth/ECR/EKS)
-- `envsubst` (usually from `gettext`)
+Active templates are focused on:
+- Terraform generic plan/apply/destroy flow
+- Helm generic build/publish/promote flow
+- Optional custom auth/image/kubeconfig hooks for portability
 
-Optional:
-- `vault` CLI (if using AppRole login path)
-- `trivy` (if using default image security scan fallback)
+See [PORTABILITY.md](./PORTABILITY.md) for parameter-level details.
+See [DEMO_INTEGRATION.md](./DEMO_INTEGRATION.md) for a full end-to-end integration blueprint with `devops-course`.
 
-## Core Runtime Variables / Secrets
+## GitHub Actions: Terraform
 
-### Container Registry
-Used by Docker pull/push steps when required.
-- `DOCKER_REGISTRY_USERNAME`
-- `DOCKER_REGISTRY_PASSWORD`
+Workflow files:
+- `.github/workflows/reusable-terraform-portable.yml` (shared reusable workflow)
+- `.github/workflows/terraform-portable.yml` (legacy local variant)
 
-### Vault
-Used by vault auth/secret-injection steps.
-- `VAULT_ADDR`
-- `VAULT_TOKEN` (or AppRole vars for login flow)
-- `PUBLISH_VAULT_ROLE_ID` (optional)
-- `PUBLISH_VAULT_SECRET_ID` (optional)
-- `PUBLISH_VAULT_ROLE_NAME` (optional)
+Manual trigger inputs:
+- `terraform_directory` (default `publish/terraform`)
+- `terraform_version` (default `1.8.5`)
+- `workspace` (default `dev`)
+- `backend_config_key` (optional)
+- `tf_vars` (optional additional args)
+- `apply` (default `false`)
 
-### AWS
-Required for EKS kubeconfig, ECR pushes, lane/account discovery.
-- standard AWS credential env vars, or
-- OIDC/role assumption through your CI platform
+## Required/Optional GitHub Configuration
 
-## GitHub Actions: Terraform Portable
+### Required
+- Repository must contain a valid Terraform project under your chosen `terraform_directory`.
 
-Workflow: `.github/workflows/terraform-portable.yml`
-
-Recommended first run:
-1. Run `Terraform Portable` via `workflow_dispatch`.
-2. Set `apply=false`.
-3. Point `terraform_directory` to a valid Terraform root.
-4. Set `workspace=dev` (or your target workspace).
-5. Provide `backend_config_key` only if needed.
-
-GitHub secrets (optional, for AWS OIDC):
+### Optional (AWS OIDC auth)
+Set these repository secrets if you want the workflow to authenticate to AWS:
 - `AWS_ROLE_TO_ASSUME`
-- `AWS_REGION` (defaults to `us-east-1` if omitted)
+- `AWS_REGION` (optional; defaults to `us-east-1`)
 
-## Environment Model
+If these are not set, the workflow still runs but only works for Terraform that does not require AWS auth.
 
-Recommended target model:
-- `dev`
-- `tst`
-- `prd`
+## Reusable Workflows (Shared Model)
 
-Current templates are now normalized to this 3-environment model.
+Central reusable workflows in this repo:
+- `.github/workflows/reusable-ci-app.yml`
+- `.github/workflows/reusable-terraform-portable.yml`
+- `.github/workflows/reusable-deploy-helm.yml`
+- `.github/workflows/publish-chart-app-base.yml` (publishes `charts/app-base` to GHCR OCI)
 
-## Notes
+Workload repositories can call them using:
+- `uses: costinj/terraform-templates/.github/workflows/<workflow>.yml@main`
 
-- Default registry host is neutral (`registry.example.local`); set it to your actual registry.
-- If Argo Rollouts plugin is not installed, promote step skips with a clear message.
+Central base chart:
+- `charts/app-base`
+- Published to OCI: `oci://ghcr.io/<owner>/charts/app-base`
+
+For production stability, pin to a tag or commit SHA instead of `@main`.
+
+## First Validation Run (Recommended)
+
+1. Open GitHub Actions -> `Terraform Portable` -> `Run workflow`.
+2. Set:
+- `terraform_directory`: path to a known-valid Terraform root
+- `workspace`: `dev`
+- `apply`: `false`
+3. Leave `backend_config_key` empty for local/backend-default init, or set it explicitly.
+4. Run and verify `init`, `validate`, and `plan` succeed.
+
+## Hosting/Services You May Need To Configure Next
+
+Depending on your target deployment path, you may need one or more of:
+- Container registry: ACR, GHCR, Harbor, or Artifactory
+- Kubernetes cluster: AKS/EKS/k3s/minikube
+- Secret backend: Vault or cloud-native alternative
+- Terraform remote state backend: S3/AzureRM/etc.
+
+If you tell me your preferred target (for example: `GitHub + ACR + AKS` or `GitHub + Harbor + k3s`), I can wire the next steps directly.

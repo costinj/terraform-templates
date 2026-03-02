@@ -1,0 +1,16 @@
+replicaCount: 1
+
+app:
+  name: app
+  containerPort: 8080
+  healthPath: /health
+
+image:
+  repository: ghcr.io/OWNER/demo-app
+  tag: latest
+  pullPolicy: IfNotPresent
+
+service:
+  type: ClusterIP
+  port: 80
+  targetPort: 8080
