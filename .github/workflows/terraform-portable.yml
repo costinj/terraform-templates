@@ -1,4 +1,4 @@
-name: Terraform Portable
+name: Terraform Portable (Legacy Local)
 
 on:
   pull_request:
