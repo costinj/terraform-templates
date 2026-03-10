@@ -1,76 +1,283 @@
-# Terraform Templates (Portable Trim)
+# terraform-templates
 
-This repo is trimmed to a Terraform + Helm pipeline path with portability hooks for Azure DevOps and GitHub Actions.
+Reusable Terraform, Helm, and container pipeline templates for Azure DevOps and GitHub Actions.
 
-## Current Scope
+This repository is designed as a public platform-engineering portfolio project. It shows how to structure reusable delivery workflows so application teams can consume a standard CI/CD model without copying large amounts of pipeline logic into every workload repository.
 
-Active templates are focused on:
-- Terraform generic plan/apply/destroy flow
-- Helm generic build/publish/promote flow
-- Optional custom auth/image/kubeconfig hooks for portability
+This repository is a template source, not a standalone workload repository. Consumer repositories such as `demo-app` are expected to provide the runnable Terraform roots, application code, and environment-specific values.
 
-See [PORTABILITY.md](./PORTABILITY.md) for parameter-level details.
-See [DEMO_INTEGRATION.md](./DEMO_INTEGRATION.md) for a full end-to-end integration blueprint with `devops-course`.
+## Architecture
 
-## GitHub Actions: Terraform
++---------------------+
+|   Application Repo  |
+|      (demo-app)    |
++----------+----------+
+           |
+           v
++---------------------+
+|  CI/CD Pipelines    |
+|  (Azure DevOps /    |
+|   GitHub Actions)   |
++----------+----------+
+           |
+           v
++---------------------+
+| terraform-templates |
+|                     |
+|  Pipelines          |
+|    └─ Stages        |
+|        └─ Jobs      |
+|            └─ Steps |
++----------+----------+
+           |
+           v
++---------------------+
+| Infrastructure      |
+| Terraform           |
++----------+----------+
+           |
+           v
++---------------------+
+| Kubernetes Cluster  |
+| Helm Deployments    |
++---------------------+
 
-Workflow files:
-- `.github/workflows/reusable-terraform-portable.yml` (shared reusable workflow)
-- `.github/workflows/terraform-portable.yml` (legacy local variant)
+## Why This Repository Exists
 
-Manual trigger inputs:
-- `terraform_directory` (default `publish/terraform`)
-- `terraform_version` (default `1.8.5`)
-- `workspace` (default `dev`)
-- `backend_config_key` (optional)
-- `tf_vars` (optional additional args)
-- `apply` (default `false`)
+Many teams start with application-specific pipelines and later discover they need a shared delivery model for:
 
-## Required/Optional GitHub Configuration
+- infrastructure provisioning
+- container image build and publish
+- Kubernetes deployments
+- environment promotion
+- platform guardrails such as validation, auth hooks, and security scanning
 
-### Required
-- Repository must contain a valid Terraform project under your chosen `terraform_directory`.
+This repository captures that shared model in template form. It keeps the pipeline architecture reusable while allowing workload repositories to supply their own application code, Terraform modules, Helm values, and environment configuration.
 
-### Optional (AWS OIDC auth)
-Set these repository secrets if you want the workflow to authenticate to AWS:
-- `AWS_ROLE_TO_ASSUME`
-- `AWS_REGION` (optional; defaults to `us-east-1`)
+## What It Demonstrates
 
-If these are not set, the workflow still runs but only works for Terraform that does not require AWS auth.
+This repository is intended to showcase platform engineering practices such as:
 
-## Reusable Workflows (Shared Model)
+- reusable pipeline composition with `Steps`, `Jobs`, `Stages`, and top-level `Pipelines`
+- separation of platform templates from workload/application repositories
+- support for multiple delivery backends: Azure DevOps templates and GitHub Actions reusable workflows
+- safe Terraform workflows with validate, plan, apply, and destroy paths
+- Helm-based deployment patterns with optional promotion flows
+- extension points for auth, registry, secret, and cluster configuration without changing core pipeline structure
+- a publishable base Helm chart that can be reused across demo applications
 
-Central reusable workflows in this repo:
-- `.github/workflows/reusable-ci-app.yml`
-- `.github/workflows/reusable-terraform-portable.yml`
-- `.github/workflows/reusable-deploy-helm.yml`
-- `.github/workflows/publish-chart-app-base.yml` (publishes `charts/app-base` to GHCR OCI)
+## Key Capabilities
 
-Workload repositories can call them using:
-- `uses: costinj/terraform-templates/.github/workflows/<workflow>.yml@main`
+- Terraform pipeline templates for validate, plan, apply, and destroy
+- Helm pipeline templates for build, publish, deploy, and promote flows
+- Docker build and push steps with optional image scanning hooks
+- Portable Terraform execution step with workspace selection and backend key generation
+- Optional Vault and custom-auth extension points for environments that require external secret/auth flows
+- Reusable GitHub Actions workflows for Terraform, Helm deploys, and app CI
+- Base Helm chart in [`charts/app-base`](./charts/app-base)
 
-Central base chart:
-- `charts/app-base`
-- Published to OCI: `oci://ghcr.io/<owner>/charts/app-base`
+## Repository Structure
 
-For production stability, pin to a tag or commit SHA instead of `@main`.
+The repository is organized as a layered pipeline system:
 
-## First Validation Run (Recommended)
+```text
+terraform-templates/
+|-- .github/workflows/   # Reusable GitHub Actions workflows
+|-- jobs/                # Job-level templates
+|-- stages/              # Stage-level templates that assemble jobs
+|-- steps/               # Smallest reusable building blocks
+|-- pipelines/           # Top-level Azure DevOps pipeline entry points
+|-- charts/              # Reusable Helm chart(s)
+|-- docs/                # Supporting repository documentation
+|-- demo.md              # Private interview prep notes (gitignored)
+|-- LICENSE              # Repository license
+```
 
-1. Open GitHub Actions -> `Terraform Portable` -> `Run workflow`.
-2. Set:
-- `terraform_directory`: path to a known-valid Terraform root
-- `workspace`: `dev`
-- `apply`: `false`
-3. Leave `backend_config_key` empty for local/backend-default init, or set it explicitly.
-4. Run and verify `init`, `validate`, and `plan` succeed.
+### How The Template Layers Compose
 
-## Hosting/Services You May Need To Configure Next
+- `steps/` contains the smallest reusable units such as Terraform execution, Docker build/push, Vault auth, Kubernetes config generation, and tooling installation.
+- `jobs/` combines related steps into meaningful jobs such as Terraform plan or Terraform apply.
+- `stages/` assembles jobs into environment-aware delivery stages such as plan/apply or build/promote.
+- `pipelines/` provides top-level Azure DevOps pipeline contracts that workload repositories or central platform repos can invoke.
+- `.github/workflows/` provides equivalent reusable workflow patterns for GitHub-native consumers.
+- `charts/` contains reusable deployment packaging. In this repo, `charts/app-base` is a simple base chart intended for OCI publishing and reuse.
+- Consumer repositories provide their own Terraform roots, Helm values, and workload-specific deployment inputs.
 
-Depending on your target deployment path, you may need one or more of:
-- Container registry: ACR, GHCR, Harbor, or Artifactory
-- Kubernetes cluster: AKS/EKS/k3s/minikube
-- Secret backend: Vault or cloud-native alternative
-- Terraform remote state backend: S3/AzureRM/etc.
+## Architecture
 
-If you tell me your preferred target (for example: `GitHub + ACR + AKS` or `GitHub + Harbor + k3s`), I can wire the next steps directly.
+```text
+                +----------------------+
+                | Workload Repository  |
+                | app code / tf vars   |
+                | helm values / images |
+                +----------+-----------+
+                           |
+                           | consumes
+                           v
+                +----------------------+
+                | terraform-templates  |
+                | shared pipeline      |
+                | contracts            |
+                +----------+-----------+
+                           |
+          +----------------+----------------+
+          |                                 |
+          v                                 v
+ +--------------------+          +----------------------+
+ | Azure DevOps       |          | GitHub Actions       |
+ | pipelines/stages/  |          | reusable workflows   |
+ | jobs/steps         |          | in .github/workflows |
+ +---------+----------+          +----------+-----------+
+           |                                |
+           +-------------+------------------+
+                         |
+                         v
+        +-----------------------------------------+
+        | Delivery Targets                         |
+        | Terraform backends / cloud accounts      |
+        | registries / Kubernetes clusters / Helm  |
+        +-----------------------------------------+
+```
+
+## CI/CD Flow
+
+### Terraform Flow
+
+1. Validate the Terraform configuration.
+2. Initialize Terraform with either a caller-supplied backend key or a generated key.
+3. Select or create the target workspace.
+4. Run `plan`.
+5. Optionally run `apply` on the allowed branch or stage path.
+6. Optionally run `destroy` through the destroy templates.
+
+### Helm and Container Flow
+
+1. Build the container image.
+2. Optionally run a container scan through a caller-provided scanner command or local `trivy`.
+3. Push the image to the configured registry.
+4. Render or deploy Helm releases per environment.
+5. Optionally promote across environments or cluster targets.
+
+## Azure DevOps Usage
+
+The main Azure DevOps entry points are:
+
+- [`pipelines/pipeline-terraform-generic.yaml`](./pipelines/pipeline-terraform-generic.yaml)
+- [`pipelines/pipeline-helm-generic.yaml`](./pipelines/pipeline-helm-generic.yaml)
+
+Example Terraform pipeline usage:
+
+```yaml
+stages:
+  - template: pipelines/pipeline-terraform-generic.yaml@templates
+    parameters:
+      agent_pool: linux
+      aws_role_variable_group: aws-shared
+      environments:
+        - dev
+        - tst
+      terraform_directory: $(System.DefaultWorkingDirectory)/infrastructure/terraform
+      terraform_version: "1.14.5"
+      do_apply: false
+```
+
+Example Helm pipeline usage:
+
+```yaml
+stages:
+  - template: pipelines/pipeline-helm-generic.yaml@templates
+    parameters:
+      agent_pool: linux
+      environments:
+        - dev
+      helm_target: demo-app
+      docker_artifactory_repository: containers
+      service_connection_docker: docker-registry
+      service_connection_artifactory: docker-registry
+```
+
+Notes:
+
+- Product- or environment-specific parameters such as registry endpoints, Vault integration, or service connections are intentionally left as caller-provided inputs.
+- Some parameter names retain Azure DevOps or legacy naming conventions for compatibility. They are documented here as extension points rather than assumptions about a specific employer environment.
+
+## GitHub Actions Usage
+
+Reusable workflows in this repository:
+
+- [`reusable-terraform-portable.yml`](./.github/workflows/reusable-terraform-portable.yml)
+- [`reusable-ci-app.yml`](./.github/workflows/reusable-ci-app.yml)
+- [`reusable-deploy-helm.yml`](./.github/workflows/reusable-deploy-helm.yml)
+- [`publish-chart-app-base.yml`](./.github/workflows/publish-chart-app-base.yml)
+
+Example workload repository usage:
+
+```yaml
+jobs:
+  terraform:
+    uses: <owner>/terraform-templates/.github/workflows/reusable-terraform-portable.yml@main
+    with:
+      mode: manual
+      terraform_directory: infrastructure/terraform
+      terraform_version: "1.14.5"
+      workspace: dev
+      backend_disabled: true
+      apply: false
+    # Optional repository variables:
+    # AWS_ROLE_TO_ASSUME
+    # AWS_REGION
+```
+
+Helm deployment example:
+
+```yaml
+jobs:
+  deploy:
+    uses: <owner>/terraform-templates/.github/workflows/reusable-deploy-helm.yml@main
+    with:
+      environment: dev
+      app: demo-fast-app
+      image_tag: ${{ github.sha }}
+      chart_ref: oci://ghcr.io/<owner>/charts/app-base
+      values_file: charts/fast-app/values-dev.yaml
+      deploy: true
+```
+
+For stability in real projects, pin reusable workflow references to a tag or commit SHA instead of `@main`.
+
+## Integration With `demo-app`
+
+This repository is meant to pair with a workload repository such as `demo-app`, where:
+
+- the workload repo owns application code, Dockerfiles, environment values, and workload Terraform
+- `terraform-templates` owns the reusable delivery contracts
+
+That split mirrors a common platform-team model: platform engineers maintain the paved road, while application teams consume it.
+
+See `demo.md` for private interview prep notes if you keep that file locally. Public supporting documentation lives under [`docs/`](./docs/).
+
+## Public-Safety Review Notes
+
+This repository has been prepared as a public example:
+
+- no secrets are stored in the repository
+- registry names and workflow calls are documented with neutral placeholders where appropriate
+- environment-specific auth and secret integrations remain optional and caller-supplied
+- template interfaces were preserved to avoid changing pipeline behavior
+
+## Getting Started
+
+1. Choose whether you want to consume the Azure DevOps templates or the GitHub Actions workflows.
+2. Point a workload repository at the relevant template entry point.
+3. Provide the required repository secrets, service connections, or variable groups in your own environment.
+4. Start with non-destructive runs such as Terraform `validate`/`plan` and Helm render validation.
+5. Enable apply or deploy only after the target environment has been configured.
+
+In `demo-app`, the real Terraform root lives under `infrastructure/terraform`. If a lightweight PR fixture is needed, that fixture should live in the consumer repository rather than in `terraform-templates`.
+
+## Additional Documentation
+
+- [`docs/PORTABILITY.md`](./docs/PORTABILITY.md)
+- [`docs/CONTRIBUTING.md`](./docs/CONTRIBUTING.md)
+- [`docs/SECURITY.md`](./docs/SECURITY.md)
+- [`LICENSE`](./LICENSE)

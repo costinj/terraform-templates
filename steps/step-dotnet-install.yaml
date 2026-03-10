@@ -20,7 +20,7 @@ parameters:
 steps:
 # Synthesize a nuget.config, if one doesn't exist. This is needed to restore packages properly.
 - ${{ if not(parameters.suppress_nuget_synthesis) }}:
-  - template: ../Steps/_Step-DotNet-NuGet-Config-Synthesize.yaml
+  - template: ../steps/step-dotnet-nuget-config-synthesize.yaml
     parameters:
       working_directory: ${{ parameters.working_directory }}
 - ${{ if parameters.version }}:

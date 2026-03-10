@@ -93,7 +93,7 @@ stages:
       stage: stg_${{ parameters.stage_name }}_${{ parameters.environment }}_plan
       displayName: 'Stage: ${{ parameters.stage_name }} - ${{ upper(parameters.environment) }} Plan'
     jobs:
-      - template: ../Jobs/_Job-Terraform-Plan.yaml
+      - template: ../jobs/job-terraform-plan.yaml
         parameters:
           agent_pool: ${{ parameters.agent_pool }}
           aws_role_variable_group: ${{ parameters.aws_role_variable_group }}
@@ -126,7 +126,7 @@ stages:
         stage: stg_${{ parameters.stage_name }}_${{ parameters.environment }}_apply
         displayName: 'Stage: ${{ parameters.stage_name }} - ${{ upper(parameters.environment) }} Apply'
       jobs:
-        - template: ../Jobs/_Job-Terraform-Apply.yaml
+        - template: ../jobs/job-terraform-apply.yaml
           parameters:
             agent_pool: ${{ parameters.agent_pool }}
             timeout_in_minutes: ${{ parameters.timeout_in_minutes }}
@@ -162,7 +162,7 @@ stages:
         stage: stg_${{ parameters.stage_name }}_${{ parameters.environment }}_apply_promote
         displayName: 'Stage: ${{ parameters.stage_name }} - ${{ upper(parameters.environment) }} Apply Promote'
       jobs:
-        - template: ../Jobs/_Job-Terraform-Apply.yaml
+        - template: ../jobs/job-terraform-apply.yaml
           parameters:
             agent_pool: ${{ parameters.agent_pool }}
             timeout_in_minutes: ${{ parameters.timeout_in_minutes }}
@@ -198,7 +198,7 @@ stages:
         stage: stg_${{ parameters.stage_name }}_${{ parameters.environment }}_apply_rollback
         displayName: 'Stage: ${{ parameters.stage_name }} - ${{ upper(parameters.environment) }} Apply Rollback'
       jobs:
-        - template: ../Jobs/_Job-Terraform-Apply.yaml
+        - template: ../jobs/job-terraform-apply.yaml
           parameters:
             agent_pool: ${{ parameters.agent_pool }}
             timeout_in_minutes: ${{ parameters.timeout_in_minutes }}

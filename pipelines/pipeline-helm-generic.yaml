@@ -93,7 +93,7 @@ parameters:
     type: string
     
   ## Optional DotNet smoke testing stage configuration.
-  - name: neo_smoke_test_projects      # target stage: Stages/_Stage-Helm-Publish-Promote.yaml | Input expected: directory path to testing csproj file. If empty, stage is ignored.
+  - name: neo_smoke_test_projects      # target stage: stages/stage-helm-publish-promote.yaml | Input expected: directory path to testing csproj file. If empty, stage is ignored.
     type: string
     default: ''
   - name: neo_smoke_test_remote_uri 
@@ -161,7 +161,7 @@ parameters:
 
 stages:
   - ${{ if parameters.run_build }}:
-    - template: ../Stages/_Stage-Docker-Build.yaml
+    - template: ../stages/stage-docker-build.yaml
       parameters:
         agent_pool: ${{ parameters.agent_pool }}
         dockerfile: ${{ parameters.dockerfile }}
@@ -194,7 +194,7 @@ stages:
                   docker push '${{ parameters.artifactory_server }}/${{ image }}:${{ parameters.build_id }}'
                 displayName: Tag Additional Image (Portable)
   - ${{ each environment in parameters.environments }}:
-      - template: ../Stages/_Stage-Helm-Publish-Promote.yaml
+      - template: ../stages/stage-helm-publish-promote.yaml
         parameters:
           # Push in additional image list
           additional_images: ${{ parameters.additional_images }}

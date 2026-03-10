@@ -80,7 +80,7 @@ stages:
       stage: stg_${{ parameters.stage_name }}_${{ parameters.environment }}_destroy
       displayName: 'Stage: ${{ parameters.stage_name }} - ${{ upper(parameters.environment) }} Destroy'
     jobs:
-      - template: ../Jobs/_Job-Terraform-Destroy.yaml
+      - template: ../jobs/job-terraform-destroy.yaml
         parameters:
           agent_pool: ${{ parameters.agent_pool }}
           timeout_in_minutes: ${{ parameters.timeout_in_minutes }}

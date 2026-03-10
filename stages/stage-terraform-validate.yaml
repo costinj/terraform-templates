@@ -59,7 +59,7 @@ stages:
     ${{ if and(ne(parameters.depends_on, '[]'), gt(length(parameters.depends_on), 0)) }}: # elseif isn't supported in onprem Azure DevOps :/
       dependsOn: ${{ parameters.depends_on }}
     jobs:
-      - template: ../Jobs/_Job-Terraform-Validate.yaml
+      - template: ../jobs/job-terraform-validate.yaml
         parameters:
           agent_pool: ${{ parameters.agent_pool }}
           environments: ${{ parameters.environments }}

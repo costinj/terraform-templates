@@ -108,7 +108,7 @@ jobs:
       runOnce:
         deploy:
           steps:
-            - download: none # We'll handle the pipeline artifact downloading ourselves in _Step-Terraform-Command.yaml so we can put them in the Terraform directory
+            - download: none # We'll handle the pipeline artifact downloading ourselves in step-terraform-command.yaml so we can put them in the Terraform directory
             - checkout: self
               ${{ if eq(parameters.shallow_clone, true )}}:
                 fetchDepth: 1
@@ -116,11 +116,11 @@ jobs:
               - ${{ parameters.custom_auth_steps }}
 
             - ${{ if and(eq(parameters.enable_vault_auth, true), eq(length(parameters.custom_auth_steps), 0), eq(parameters.use_auth_vault_v2, false)) }}:
-              - template: ../Steps/_Step-Vault-Auth.yaml
+              - template: ../steps/step-vault-auth.yaml
                 parameters:
                   environment: ${{ parameters.environment }}
             - ${{ if and(eq(parameters.enable_vault_auth, true), eq(length(parameters.custom_auth_steps), 0), eq(parameters.use_auth_vault_v2, true)) }}:
-              - template: ../Steps/_Step-Vault-Auth.yaml
+              - template: ../steps/step-vault-auth.yaml
                 parameters:
                   environment: ${{ parameters.environment }}
                   use_auth_vault_v2: true
@@ -128,13 +128,13 @@ jobs:
                   build_agent_role: ${{ parameters.build_agent_role }}      
 
             - ${{ if eq(parameters.detect_lane, true) }}:
-              - template: ../Steps/_Step-AWS-Lane-Detect.yaml
+              - template: ../steps/step-aws-lane-detect.yaml
                 parameters:
                   environment: ${{ parameters.environment }}
 
             - ${{ parameters.pre_terraform_steps }}
 
-            - template: ../Steps/_Step-Terraform-Command.yaml
+            - template: ../steps/step-terraform-command.yaml
               parameters:
                 command: apply
                 environment: ${{ parameters.environment }}

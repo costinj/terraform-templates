@@ -177,7 +177,7 @@ stages:
                   - ${{ if gt(length(parameters.custom_auth_steps), 0) }}:
                     - ${{ parameters.custom_auth_steps }}
                   - ${{ if and(eq(parameters.enable_vault_auth, true), eq(length(parameters.custom_auth_steps), 0), gt(length(parameters.aws_region), 0)) }}:
-                    - template: ../Steps/_Step-Vault-Auth.yaml
+                    - template: ../steps/step-vault-auth.yaml
                       parameters:
                         environment: ${{ parameters.environment }}
                     - bash: |
@@ -187,7 +187,7 @@ stages:
                   - ${{ if gt(length(parameters.custom_image_pull_steps), 0) }}:
                     - ${{ parameters.custom_image_pull_steps }}
                   - ${{ if and(eq(length(parameters.custom_image_pull_steps), 0), eq(parameters.enable_artifactory_tasks, true), gt(length(parameters.service_connection_artifactory), 0)) }}:
-                    - template: ../Steps/_Step-Docker-Pull.yaml
+                    - template: ../steps/step-docker-pull.yaml
                       parameters:
                         artifactory_server: ${{ parameters.artifactory_server }}
                         build_id: ${{ parameters.build_id }}
@@ -198,14 +198,14 @@ stages:
 
                   - ${{ if gt(length(parameters.docker_ecr_repository), 0) }}:
                     - ${{ if and(eq(parameters.enable_vault_auth, true), eq(length(parameters.custom_auth_steps), 0)) }}:
-                      - template: ../Steps/_Step-Vault-Auth.yaml
+                      - template: ../steps/step-vault-auth.yaml
                         parameters:
                           environment: ${{ parameters.environment }}
                           use_new_vault: ${{ parameters.use_new_vault }}
                     - ${{ if gt(length(parameters.custom_image_push_steps), 0) }}:
                       - ${{ parameters.custom_image_push_steps }}
                     - ${{ if and(eq(length(parameters.custom_image_push_steps), 0), eq(parameters.enable_artifactory_tasks, true)) }}:
-                      - template: ../Steps/_Step-Docker-Push.yaml
+                      - template: ../steps/step-docker-push.yaml
                         parameters:
                           artifactory_server: ${{ parameters.artifactory_server }}
                           aws_region: ${{ parameters.aws_region }}
@@ -219,7 +219,7 @@ stages:
                   - ${{ if gt(length(parameters.custom_kubeconfig_steps), 0) }}:
                     - ${{ parameters.custom_kubeconfig_steps }}
                   - ${{ if eq(length(parameters.custom_kubeconfig_steps), 0) }}:
-                    - template: ../Steps/_Step-Kubernetes-Generate-Config.yaml
+                    - template: ../steps/step-kubernetes-generate-config.yaml
                       parameters:
                         ${{ if or(contains(cluster, 'use1'), contains(cluster, 'usw2'), contains(cluster, 'euw1')) }}:
                           aws_eks_cluster_name: ${{ cluster }}
@@ -233,7 +233,7 @@ stages:
                         ${{ if or(contains(cluster, '01'), contains(cluster, '02'), contains(cluster, '04')) }}:
                           service_connection_kubernetes: ${{ cluster }}${{ parameters.service_connection_suffix }}
                         step_name: stp_kubeconfig_generate
-                  - template: ../Steps/_Step-Helm-Install.yaml
+                  - template: ../steps/step-helm-install.yaml
                     parameters:
                       helm_version: ${{ parameters.helm_version }}
                   - bash: |
@@ -290,15 +290,15 @@ stages:
                   - group: ${{ parameters.smoke_test_nuget_variable_group }}
               steps:
               - ${{ if parameters.neo_smoke_test_vault_secret }}:
-                - template: ../Steps/_Step-Vault-Secret-Env.yaml
+                - template: ../steps/step-vault-secret-env.yaml
                   parameters:
                     environment: ${{ parameters.environment }}
                     vault_secret_paths: ${{ parameters.neo_smoke_test_vault_secret_paths }}
-              # A similar Neo smoke testing implementation exists in ../Pipelines/_Pipeline-Terraform-Neo-ECS-ALB.yaml for ECS deployments
-              - template: ../Steps/_Step-DotNet-Install.yaml
+              # A similar Neo smoke testing implementation exists in ../pipelines/pipeline-terraform-neo-ecs-alb.yaml for ECS deployments
+              - template: ../steps/step-dotnet-install.yaml
                 parameters:
                   version: ${{ parameters.dotnet_sdk_version }}
-              - template: ../Steps/_Step-DotNet-Command.yaml
+              - template: ../steps/step-dotnet-command.yaml
                 parameters:
                   arguments: -c Release
                   command: build
@@ -320,7 +320,7 @@ stages:
                   echo "##vso[task.setvariable variable=IntegrationTestingOptions__RemoteUri;]$remote_uri"
 
                   echo "##vso[task.setvariable variable=IntegrationTestingOptions__LaneSelectionHeaderValue;]preview" #Always hit the preview lane
-              - template: ../Steps/_Step-DotNet-Command.yaml
+              - template: ../steps/step-dotnet-command.yaml
                 parameters:
                   arguments: ${{ parameters.neo_smoke_test_arguments }}
                   command: test
@@ -352,7 +352,7 @@ stages:
                     - ${{ if gt(length(parameters.custom_auth_steps), 0) }}:
                       - ${{ parameters.custom_auth_steps }}
                     - ${{ if and(eq(parameters.enable_vault_auth, true), eq(length(parameters.custom_auth_steps), 0), gt(length(parameters.aws_region), 0)) }}:
-                      - template: ../Steps/_Step-Vault-Auth.yaml
+                      - template: ../steps/step-vault-auth.yaml
                         parameters:
                           environment: ${{ parameters.environment }}
                           use_new_vault: ${{ parameters.use_new_vault }}
@@ -363,7 +363,7 @@ stages:
                     - ${{ if gt(length(parameters.custom_kubeconfig_steps), 0) }}:
                       - ${{ parameters.custom_kubeconfig_steps }}
                     - ${{ if eq(length(parameters.custom_kubeconfig_steps), 0) }}:
-                      - template: ../Steps/_Step-Kubernetes-Generate-Config.yaml
+                      - template: ../steps/step-kubernetes-generate-config.yaml
                         parameters:
                           ${{ if or(contains(cluster, 'use1'), contains(cluster, 'usw2'), contains(cluster, 'euw1')) }}:
                             aws_eks_cluster_name: ${{ cluster }}

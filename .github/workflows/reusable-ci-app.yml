@@ -7,7 +7,7 @@ on:
         description: Python version for dependency checks
         required: false
         type: string
-        default: "3.12"
+        default: "3.13"
       fast_app_path:
         description: Path to fast app folder
         required: false

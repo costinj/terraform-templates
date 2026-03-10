@@ -84,7 +84,7 @@ parameters:
     default: ''
 
 stages:
-  - template: ../Stages/_Stage-Terraform-Validate.yaml
+  - template: ../stages/stage-terraform-validate.yaml
     parameters:
       agent_pool: ${{ parameters.agent_pool }}
       environments: ${{ parameters.environments }}
@@ -97,7 +97,7 @@ stages:
       shallow_clone: ${{ parameters.shallow_clone }}
       stage_name: ${{ parameters.stage_name }}
   - ${{ each service_specific_environment in parameters.environments }}:
-      - template: ../Stages/_Stage-Terraform-Plan-Apply.yaml
+      - template: ../stages/stage-terraform-plan-apply.yaml
         parameters:
           agent_pool: ${{ parameters.agent_pool }}
           timeout_in_minutes: ${{ parameters.timeout_in_minutes }}
@@ -136,7 +136,7 @@ stages:
             vault_service_endpoint: ${{ parameters.vault_service_endpoint }}
           build_agent_role: ${{ parameters.build_agent_role }}
       - ${{ if parameters.do_destroy }}:
-        - template: ../Stages/_Stage-Terraform-Destroy.yaml
+        - template: ../stages/stage-terraform-destroy.yaml
           parameters:
             agent_pool: ${{ parameters.agent_pool }}
             timeout_in_minutes: ${{ parameters.timeout_in_minutes }}

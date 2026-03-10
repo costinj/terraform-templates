@@ -109,7 +109,7 @@ stages:
         workspace:
           clean: all
         steps:
-          - template: ../Steps/_Step-Docker-Build.yaml
+          - template: ../steps/step-docker-build.yaml
             parameters:
               artifactory_server: ${{ parameters.artifactory_server }}
               build_id: ${{ parameters.build_id }}
@@ -144,7 +144,7 @@ stages:
                 summaryFileLocation: $(Build.ArtifactStagingDirectory)/${{ parameters.code_coverage_file }}
                 codeCoverageTool: ${{ parameters.code_coverage_tool }}
           - ${{ if parameters.docker_push }}:
-            - template: ../Steps/_Step-Docker-Push.yaml
+            - template: ../steps/step-docker-push.yaml
               parameters:
                 docker_artifactory_repository: ${{ parameters.docker_artifactory_repository }}
                 service_connection_artifactory: ${{ parameters.service_connection_artifactory }}

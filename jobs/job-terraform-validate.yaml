@@ -54,7 +54,7 @@ jobs:
             echo "##vso[task.setvariable variable=ENVIRONMENT;]${{service_specific_environment}}"
           displayName: "set environment variables"
         - ${{ parameters.pre_terraform_steps }}
-        - template: ../Steps/_Step-Terraform-Command.yaml
+        - template: ../steps/step-terraform-command.yaml
           parameters:
             command: validate
             environment: ${{ service_specific_environment }}
