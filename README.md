@@ -8,42 +8,6 @@ This repository is a template source, not a standalone workload repository. Cons
 
 If you are evaluating the portfolio, treat this as the platform layer. The companion workload example is `demo-app`.
 
-## Architecture
-
-+---------------------+
-|   Application Repo  |
-|      (demo-app)     |
-+----------+----------+
-           |
-           v
-+---------------------+
-|  CI/CD Pipelines    |
-|  (Azure DevOps /    |
-|   GitHub Actions)   |
-+----------+----------+
-           |
-           v
-+---------------------+
-| terraform-templates |
-|                     |
-|  pipelines          |
-|    └─ stages        |
-|        └─ jobs      |
-|            └─ steps |
-+----------+----------+
-           |
-           v
-+---------------------+
-| Infrastructure      |
-| Terraform           |
-+----------+----------+
-           |
-           v
-+---------------------+
-| Kubernetes Cluster  |
-| Helm Deployments    |
-+---------------------+
-
 ## Why This Repository Exists
 
 Many teams start with application-specific pipelines and later discover they need a shared delivery model for:
