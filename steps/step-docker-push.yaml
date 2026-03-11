@@ -1,0 +1,126 @@
+parameters:
+  - name: artifactory_server
+    type: string
+    default: registry.example.local
+  - name: artifactory_servername_override
+    type: string
+    default: ''
+  - name: aws_region
+    type: string
+    default: us-east-1
+  - name: build_definition_name
+    type: string
+    default: $(Build.DefinitionName)
+  - name: build_id
+    type: string
+    default: $(Build.BuildId)
+  - name: build_number
+    type: string
+    default: $(Build.BuildNumber)
+  - name: build_repository_name
+    type: string
+    default: $(Build.Repository.Name)
+  - name: docker_artifactory_repository
+    type: string
+  - name: docker_ecr_repository
+    type: string
+    default: ''
+  - name: publish_build_info
+    type: boolean
+    default: true
+  - name: service_connection_artifactory
+    type: string
+    default: ''
+  - name: service_name
+    type: string
+    default: ''
+  - name: ecr_env
+    type: boolean
+    default: false
+  - name: environment
+    type: string
+    default: ''
+  - name: helm_chart_directory
+    type: string
+    default: ''
+  - name: cleanup_local_image
+    type: boolean
+    default: true
+  - name: registry_username
+    type: string
+    default: '$(DOCKER_REGISTRY_USERNAME)'
+  - name: registry_password
+    type: string
+    default: '$(DOCKER_REGISTRY_PASSWORD)'
+
+steps:
+  - bash: |
+      set -euo pipefail
+
+      src='${{ parameters.artifactory_server }}/${{ parameters.docker_artifactory_repository }}/${{ parameters.build_repository_name }}:${{ parameters.build_id }}'
+      if [[ -n '${{ parameters.service_name }}' ]]; then
+        src='${{ parameters.artifactory_server }}/${{ parameters.docker_artifactory_repository }}/${{ parameters.build_repository_name }}-${{ parameters.service_name }}:${{ parameters.build_id }}'
+      fi
+
+      if [[ -n "${{ parameters.registry_username }}" && -n "${{ parameters.registry_password }}" ]]; then
+        echo "${{ parameters.registry_password }}" | docker login '${{ parameters.artifactory_server }}' -u '${{ parameters.registry_username }}' --password-stdin
+      fi
+
+      docker push "$src"
+      echo "Pushed $src"
+
+      image_no_tag="${src%:*}"
+      tag="${src##*:}"
+      echo "##vso[task.setvariable variable=IMAGE;]${image_no_tag}"
+      echo "##vso[task.setvariable variable=TAG;]${tag}"
+
+      if [[ -n '${{ parameters.docker_ecr_repository }}' ]]; then
+        acct="$(aws sts get-caller-identity --query Account --output text)"
+        ecr_host="${acct}.dkr.ecr.${{ parameters.aws_region }}.amazonaws.com"
+        aws ecr get-login-password --region '${{ parameters.aws_region }}' | docker login --username AWS --password-stdin "$ecr_host"
+
+        repo='${{ parameters.docker_ecr_repository }}/${{ parameters.build_repository_name }}'
+        if [[ -n '${{ parameters.service_name }}' ]]; then
+          repo='${{ parameters.docker_ecr_repository }}/${{ parameters.build_repository_name }}-${{ parameters.service_name }}'
+        fi
+        if [[ '${{ parameters.ecr_env }}' == 'true' && -n '${{ parameters.environment }}' ]]; then
+          repo='${{ parameters.docker_ecr_repository }}/${{ parameters.environment }}-${{ parameters.build_repository_name }}'
+          if [[ -n '${{ parameters.service_name }}' ]]; then
+            repo='${{ parameters.docker_ecr_repository }}/${{ parameters.environment }}-${{ parameters.build_repository_name }}-${{ parameters.service_name }}'
+          fi
+        fi
+
+        aws ecr describe-repositories --repository-names "$repo" --region '${{ parameters.aws_region }}' >/dev/null 2>&1 || \
+          aws ecr create-repository --repository-name "$repo" --region '${{ parameters.aws_region }}' >/dev/null
+
+        ecr_image="${ecr_host}/${repo}:${{ parameters.build_id }}"
+        docker tag "$src" "$ecr_image"
+        docker push "$ecr_image"
+
+        echo "##vso[task.setvariable variable=ECR_IMAGE_TAG;]${ecr_image}"
+      fi
+    displayName: Docker Push (Portable)
+
+  - ${{ if gt(length(parameters.helm_chart_directory), 0)  }}:
+    - task: PublishPipelineArtifact@1
+      displayName: Publish Pipeline Artifacts
+      inputs:
+        targetPath: ${{ parameters.helm_chart_directory }}
+        publishLocation: pipeline
+        artifact: ${{ parameters.build_number }}
+
+  - ${{ if eq(parameters.cleanup_local_image, true) }}:
+    - task: Bash@3
+      displayName: Cleanup Local Image
+      condition: not(or(contains(variables['Agent.Name'], 'main'), contains(variables['Agent.Name'], 'kubernetes'), contains(variables['Agent.Name'], 'kubernetes-cold')))
+      env:
+        ${{ if gt(length(parameters.service_name), 0) }}:
+          image_name: ${{ parameters.artifactory_server }}/${{ parameters.docker_artifactory_repository }}/${{ lower(parameters.build_repository_name) }}-${{ lower(parameters.service_name) }}:${{ parameters.build_id }}
+        ${{ if eq(length(parameters.service_name), 0) }}:
+          image_name: ${{ parameters.artifactory_server }}/${{ parameters.docker_artifactory_repository }}/${{ lower(parameters.build_repository_name) }}:${{ parameters.build_id }}
+        ecr_image_name: $(ECR_IMAGE_TAG)
+      inputs:
+        targetType: inline
+        script: |
+          docker image rm "$image_name" || true
+          docker image rm "$ecr_image_name" || true

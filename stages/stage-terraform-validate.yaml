@@ -1,0 +1,75 @@
+parameters:
+  - name: agent_pool
+    type: string
+  - name: environments
+    type: object
+  - name: terraform_directory
+    type: string
+  - name: terraform_version
+    type: string
+  - name: pipeline_artifacts
+    type: object
+    default: []
+  - name: service_name
+    type: string
+    default: ''
+  - name: lane
+    type: string
+    default: ''
+  - name: stage_name
+    type: string
+    default: ''
+  - name: terraform_state_filename
+    type: string
+    default: ''
+  - name: terraform_state_filename_decorator
+    type: string
+    default: ''
+  - name: backend_config_key
+    type: string
+    default: ''
+  - name: use_auth_vault_v2
+    type: boolean
+    default: false
+  - name: vault_service_endpoint
+    type: string
+    default: ''
+  - name: build_agent_role
+    type: string
+    default: ''
+  - name: depends_on
+    type: string
+    default: ''
+  - name: pre_terraform_steps
+    type: stepList
+    default: []
+  - name: shallow_clone
+    type: boolean
+    default: false
+
+stages:
+  - ${{ if eq(length(parameters.stage_name), 0) }}:
+      stage: stg_validate
+      displayName: Terraform Validate
+    ${{ if gt(length(parameters.stage_name), 0) }}:
+      stage: stg_${{ parameters.stage_name}}_validate
+      displayName: 'Terraform Validate: ${{ upper(parameters.stage_name) }}'
+    ${{ if eq(parameters.depends_on, '[]') }}:
+      dependsOn: []
+    ${{ if and(ne(parameters.depends_on, '[]'), gt(length(parameters.depends_on), 0)) }}: # elseif isn't supported in onprem Azure DevOps :/
+      dependsOn: ${{ parameters.depends_on }}
+    jobs:
+      - template: ../jobs/job-terraform-validate.yaml
+        parameters:
+          agent_pool: ${{ parameters.agent_pool }}
+          environments: ${{ parameters.environments }}
+          lane: ${{ parameters.lane }}
+          pipeline_artifacts: ${{ parameters.pipeline_artifacts }}
+          service_name: ${{ parameters.service_name }}
+          terraform_directory: ${{ parameters.terraform_directory }}
+          terraform_version: ${{ parameters.terraform_version }}
+          terraform_state_filename: ${{ parameters.terraform_state_filename }}
+          terraform_state_filename_decorator: ${{ parameters.terraform_state_filename_decorator }}
+          backend_config_key: ${{ parameters.backend_config_key }}
+          pre_terraform_steps: ${{ parameters.pre_terraform_steps }}
+          shallow_clone: ${{ parameters.shallow_clone }}

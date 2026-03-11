@@ -1,0 +1,131 @@
+name: Reusable CI App
+
+on:
+  workflow_call:
+    inputs:
+      python_version:
+        description: Python version for dependency checks
+        required: false
+        type: string
+        default: "3.13"
+      fast_app_path:
+        description: Path to fast app folder
+        required: false
+        type: string
+        default: fast_app
+      flask_app_path:
+        description: Path to flask app folder
+        required: false
+        type: string
+        default: flask_app
+      fast_chart_path:
+        description: Path to fast app chart
+        required: false
+        type: string
+        default: charts/fast-app
+      flask_chart_path:
+        description: Path to flask app chart
+        required: false
+        type: string
+        default: charts/flask-app
+      run_helm_validation:
+        description: Run Helm lint/template checks against local chart paths
+        required: false
+        type: boolean
+        default: true
+      image_prefix:
+        description: GHCR image prefix without trailing slash (example ghcr.io/org)
+        required: false
+        type: string
+        default: ""
+      build_and_push:
+        description: Build and push container images
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  python-checks:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ inputs.python_version }}
+
+      - name: Install deps and smoke import
+        shell: bash
+        run: |
+          set -euo pipefail
+          pip install -r "${{ inputs.fast_app_path }}/requirements.txt"
+          pip install -r "${{ inputs.flask_app_path }}/requirements.txt"
+          python -c "import fastapi, uvicorn, flask, gunicorn"
+
+  helm-lint:
+    if: ${{ inputs.run_helm_validation }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Helm
+        uses: azure/setup-helm@v4
+
+      - name: Helm lint and template
+        shell: bash
+        run: |
+          set -euo pipefail
+          helm lint "${{ inputs.fast_chart_path }}"
+          helm lint "${{ inputs.flask_chart_path }}"
+          helm template fast-app "${{ inputs.fast_chart_path }}" >/dev/null
+          helm template flask-app "${{ inputs.flask_chart_path }}" >/dev/null
+
+  docker-build:
+    if: ${{ inputs.build_and_push }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Login to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set image prefix
+        id: vars
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -n "${{ inputs.image_prefix }}" ]]; then
+            echo "prefix=${{ inputs.image_prefix }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "prefix=ghcr.io/${{ github.repository_owner }}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build and push fast-app
+        uses: docker/build-push-action@v6
+        with:
+          context: ./${{ inputs.fast_app_path }}
+          push: true
+          tags: |
+            ${{ steps.vars.outputs.prefix }}/demo-fast-app:${{ github.sha }}
+            ${{ github.event_name == 'push' && format('{0}/demo-fast-app:latest', steps.vars.outputs.prefix) || '' }}
+
+      - name: Build and push flask-app
+        uses: docker/build-push-action@v6
+        with:
+          context: ./${{ inputs.flask_app_path }}
+          push: true
+          tags: |
+            ${{ steps.vars.outputs.prefix }}/demo-flask-app:${{ github.sha }}
+            ${{ github.event_name == 'push' && format('{0}/demo-flask-app:latest', steps.vars.outputs.prefix) || '' }}

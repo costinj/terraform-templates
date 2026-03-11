@@ -1,0 +1,45 @@
+parameters:
+  - name: working_directory
+    type: string
+    default: ''
+  - name: nuget_source_url
+    type: string
+    default: $(ARTIFACTORY_NUGET_SOURCE_URL)
+
+steps:
+- pwsh: |
+    $nugetSourceUri = $null;
+    if (![Uri]::TryCreate('${{ parameters.nuget_source_url }}', [System.UriKind]::Absolute, [ref]$nugetSourceUri)) {
+      Write-Host '##[debug]Invalid nuget source URL of ${{ parameters.nuget_source_url }}. Skipping...'
+      return;
+    }
+
+    do {
+      Write-Host "##[debug]Looking for nuget.config in '$pwd'."
+      if (Test-Path nuget.config) {
+        Write-Host "##[debug]Found nuget.config in '$pwd'."
+        return;
+      }
+
+      Set-Location ..
+    } while ([IO.Path]::GetFullPath($pwd).StartsWith("$(Agent.BuildDirectory)"))
+
+    Set-Location $(Agent.BuildDirectory)
+
+    # The indenting looks off here, but it's how it has to be for a here-string
+    # and the XML must not have any leading whitespace before the header.
+    $config = @'
+    <?xml version="1.0" encoding="utf-8"?>
+    <configuration>
+        <packageSources>
+            <clear />
+            <add key="Artifactory" value="${{ parameters.nuget_source_url }}" />
+        </packageSources>
+    </configuration>
+    '@
+
+    $config | Out-File -FilePath nuget.config
+    Write-Host "Synthesized nuget.config in '$pwd':"
+    Get-Content nuget.config
+  displayName: Synthesize nuget.config file
+  workingDirectory: ${{ parameters.working_directory }}

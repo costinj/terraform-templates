@@ -1,0 +1,252 @@
+parameters:
+  - name: agent_pool
+    type: string
+    default: linux
+  - name: service_connection_suffix
+    type: string
+    default: ""
+  - name: artifactory_server
+    type: string
+    default: registry.example.local
+  - name: dockerfile
+    type: string
+    default: $(System.DefaultWorkingDirectory)/Dockerfile
+  - name: docker_artifactory_repository
+    type: string
+  - name: docker_ecr_repository
+    type: string
+    default: ''
+  - name: environments
+    type: object
+  - name: helm_chart_directory
+    type: string
+    default: $(System.DefaultWorkingDirectory)/publish/helm
+  - name: service_connection_prisma
+    type: string
+    default: ''
+  - name: service_connection_artifactory
+    type: string
+  - name: service_connection_docker
+    type: string
+  - name: helm_target
+    type: string
+  - name: helm_timeout
+    default: 300000
+    type: string
+    displayName: The total time (ms) to wait for validation to complete successfully before failing
+  - name: devClusters
+    type: object
+    default: []
+  - name: tstClusters
+    type: object
+    default: []
+  - name: prdClusters
+    type: object
+    default: []
+  - name: aws_region
+    type: string
+    default: ''
+  - name: build_repository_name
+    type: string
+    default: $(Build.Repository.Name)
+  - name: service_name
+    type: string
+    default: ''
+  - name: additional_images
+    type: object
+    default: []
+  - name: is_cron_job
+    type: boolean
+    default: false
+  - name: is_argo
+    type: boolean
+    default: true
+  - name: istioEnabled
+    type: boolean
+    default: true
+  - name: use_new_vault
+    type: boolean
+    default: false
+  - name: enable_vault_auth
+    type: boolean
+    default: true
+  - name: custom_auth_steps
+    type: stepList
+    default: []
+  - name: helm_version
+    type: string
+    default: 3.1.2
+  - name: use_additional_values_files
+    type: boolean
+    default: false
+  - name: ecr_env
+    type: boolean
+    default: false
+  - name: docker_context
+    type: string
+    default: ''
+  - name: run_build
+    type: boolean
+    default: true
+  - name: build_id
+    default: $(Build.BuildId)
+    type: string
+    
+  ## Optional DotNet smoke testing stage configuration.
+  - name: neo_smoke_test_projects      # target stage: stages/stage-helm-publish-promote.yaml | Input expected: directory path to testing csproj file. If empty, stage is ignored.
+    type: string
+    default: ''
+  - name: neo_smoke_test_remote_uri 
+    type: string
+    default: 'localhost'              # Defaults to localhost for faster failure
+  - name: neo_smoke_test_vault_secret
+    type: boolean
+    default: false                    # Optional neo_smoke_test vault secret if needed for test requirement.
+  - name: neo_smoke_test_vault_secret_paths
+    type: object
+    default:
+    - name: ''
+      secret_path: ''                 # Vault path if neo_smoke_test_vault_secret bool=true. Example: /$vertical/database/data/__ENV__/path/to/secret
+  - name: neo_smoke_test_continue_on_error 
+    type: boolean
+    default: true                     # Defaults to continue pipeline stages on DotNet test failure
+  - name: neo_smoke_test_arguments
+    type: string
+    default: '-c Release --no-build'
+  - name: neo_smoke_test_environments # Optional vertical granularity for neo_smoke_test; defaults to ALL verticals
+    type: object
+    default:
+      - dev
+      - tst
+      - prd
+  - name: dotnet_sdk_version
+    type: string
+    default: '6.0.x'
+  - name: additionalVars
+    type: object
+    default: []
+  - name: docker_build_arguments
+    type: string
+    default: ''
+  - name: docker_buildkit
+    type: number
+    default: 0
+  - name: argo_debug
+    type: boolean
+    default: false
+  - name: pre_docker_build_steps
+    type: stepList
+    default: []
+  - name: enable_artifactory_tasks
+    type: boolean
+    default: true
+  - name: enable_additional_image_tagging
+    type: boolean
+    default: true
+  - name: custom_image_pull_steps
+    type: stepList
+    default: []
+  - name: custom_image_push_steps
+    type: stepList
+    default: []
+  - name: custom_kubeconfig_steps
+    type: stepList
+    default: []
+  - name: smoke_test_nuget_variable_group
+    type: string
+    default: ''
+  - name: enable_prisma_scan
+    type: boolean
+    default: true
+
+stages:
+  - ${{ if parameters.run_build }}:
+    - template: ../stages/stage-docker-build.yaml
+      parameters:
+        agent_pool: ${{ parameters.agent_pool }}
+        dockerfile: ${{ parameters.dockerfile }}
+        service_connection_prisma: ${{ parameters.service_connection_prisma }}
+        enable_prisma_scan: ${{ parameters.enable_prisma_scan }}
+        service_connection_artifactory: ${{ parameters.service_connection_artifactory }}
+        service_connection_docker: ${{ parameters.service_connection_docker }}
+        artifactory_server: ${{ parameters.artifactory_server }}
+        service_name: ${{ parameters.service_name }}
+        docker_artifactory_repository: ${{ parameters.docker_artifactory_repository }}
+        docker_build_arguments: ${{ parameters.docker_build_arguments }}
+        docker_buildkit: ${{ parameters.docker_buildkit }}
+        build_repository_name: ${{ parameters.build_repository_name }}
+        docker_context: ${{ parameters.docker_context }}
+        pre_docker_build_steps: ${{ parameters.pre_docker_build_steps }}
+  - ${{ if and(parameters.enable_additional_image_tagging, parameters.enable_artifactory_tasks, gt(length(parameters.service_connection_artifactory), 0)) }}:
+    - ${{ each image in parameters.additional_images }}:
+      - stage:
+        displayName: Tag Additonal Images
+        jobs:
+          - job:
+            steps:
+              - bash: |
+                  set -euo pipefail
+                  if [[ -n "${DOCKER_REGISTRY_USERNAME:-}" && -n "${DOCKER_REGISTRY_PASSWORD:-}" ]]; then
+                    echo "$DOCKER_REGISTRY_PASSWORD" | docker login '${{ parameters.artifactory_server }}' -u "$DOCKER_REGISTRY_USERNAME" --password-stdin
+                  fi
+                  docker pull '${{ parameters.artifactory_server }}/${{ image }}:latest'
+                  docker tag '${{ parameters.artifactory_server }}/${{ image }}:latest' '${{ parameters.artifactory_server }}/${{ image }}:${{ parameters.build_id }}'
+                  docker push '${{ parameters.artifactory_server }}/${{ image }}:${{ parameters.build_id }}'
+                displayName: Tag Additional Image (Portable)
+  - ${{ each environment in parameters.environments }}:
+      - template: ../stages/stage-helm-publish-promote.yaml
+        parameters:
+          # Push in additional image list
+          additional_images: ${{ parameters.additional_images }}
+          agent_pool: ${{ parameters.agent_pool }}
+          helm_target: ${{ parameters.helm_target }}
+          helm_chart_directory: ${{ parameters.helm_chart_directory }}
+          helm_timeout: ${{ parameters.helm_timeout }}
+          ${{ if eq(environment, 'dev') }}:
+            clusters: ${{ parameters.devClusters }}
+          ${{ if eq(environment, 'tst') }}:
+            clusters: ${{ parameters.tstClusters }}
+          ${{ if eq(environment, 'prd') }}:
+            clusters: ${{ parameters.prdClusters }}
+          ${{ if eq(environment, 'dev') }}:
+            environment: 'dev'
+            base_namespace:  dev-${{ parameters.helm_target }}
+          ${{ if eq(environment, 'tst') }}:
+            environment: 'tst'
+            base_namespace:  tst-${{ parameters.helm_target }}
+          ${{ if eq(environment, 'prd') }}:
+            environment: 'prd'
+            base_namespace:  prd-${{ parameters.helm_target }}
+          service_specific_environment:  ${{ environment }}
+          artifactory_server: ${{ parameters.artifactory_server }}
+          docker_artifactory_repository: ${{ parameters.docker_artifactory_repository }}
+          docker_ecr_repository: ${{ parameters.docker_ecr_repository }}
+          service_connection_artifactory: ${{ parameters.service_connection_artifactory }}
+          service_connection_suffix: ${{ parameters.service_connection_suffix }}
+          aws_region: ${{ parameters.aws_region }}
+          build_repository_name: ${{ parameters.build_repository_name }}
+          build_id: ${{ parameters.build_id }}
+          service_name: ${{ parameters.service_name }}
+          is_cron_job: ${{ parameters.is_cron_job }}
+          is_argo: ${{ parameters.is_argo }}
+          istioEnabled: ${{ parameters.istioEnabled }}
+          use_new_vault: ${{ parameters.use_new_vault }}
+          enable_vault_auth: ${{ parameters.enable_vault_auth }}
+          custom_auth_steps: ${{ parameters.custom_auth_steps }}
+          helm_version: ${{ parameters.helm_version }}
+          ecr_env: ${{ parameters.ecr_env }}
+          enable_artifactory_tasks: ${{ parameters.enable_artifactory_tasks }}
+          custom_image_pull_steps: ${{ parameters.custom_image_pull_steps }}
+          custom_image_push_steps: ${{ parameters.custom_image_push_steps }}
+          custom_kubeconfig_steps: ${{ parameters.custom_kubeconfig_steps }}
+          smoke_test_nuget_variable_group: ${{ parameters.smoke_test_nuget_variable_group }}
+          neo_smoke_test_projects: ${{ parameters.neo_smoke_test_projects }}
+          neo_smoke_test_remote_uri: ${{ parameters.neo_smoke_test_remote_uri }}
+          neo_smoke_test_vault_secret: ${{ parameters.neo_smoke_test_vault_secret }}
+          neo_smoke_test_vault_secret_paths: ${{ parameters.neo_smoke_test_vault_secret_paths }}
+          neo_smoke_test_continue_on_error: ${{ parameters.neo_smoke_test_continue_on_error }}
+          neo_smoke_test_arguments: ${{ parameters.neo_smoke_test_arguments }}
+          neo_smoke_test_environments: ${{ parameters.neo_smoke_test_environments }}
+          dotnet_sdk_version: ${{ parameters.dotnet_sdk_version }}
+          additionalVars: ${{ parameters.additionalVars }}
+          argo_debug: ${{ parameters.argo_debug }}

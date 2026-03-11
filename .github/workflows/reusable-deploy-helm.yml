@@ -1,0 +1,151 @@
+name: Reusable Deploy Helm
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: Environment
+        required: true
+        type: string
+      app:
+        description: App/release name (example fast-app)
+        required: true
+        type: string
+      image_tag:
+        description: Image tag to deploy
+        required: false
+        type: string
+        default: latest
+      deploy:
+        description: Run helm upgrade/install
+        required: false
+        type: boolean
+        default: false
+      chart_ref:
+        description: OCI chart reference (example oci://ghcr.io/org/charts/app-base)
+        required: false
+        type: string
+        default: ""
+      chart_version:
+        description: OCI chart version
+        required: false
+        type: string
+        default: ""
+      values_file:
+        description: Values file path from caller repo
+        required: false
+        type: string
+        default: ""
+      image_repository:
+        description: Full image repository (example ghcr.io/org/demo-fast-app)
+        required: false
+        type: string
+        default: ""
+    secrets:
+      KUBE_CONFIG_B64:
+        required: false
+      GHCR_USERNAME:
+        required: false
+      GHCR_TOKEN:
+        required: false
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  helm:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Helm
+        uses: azure/setup-helm@v4
+
+      - name: Setup kubectl
+        uses: azure/setup-kubectl@v4
+
+      - name: Resolve chart ref
+        id: vars
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -n "${{ inputs.chart_ref }}" ]]; then
+            echo "chart_ref=${{ inputs.chart_ref }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "chart_ref=oci://ghcr.io/${{ github.repository_owner }}/charts/app-base" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Login to GHCR (optional)
+        shell: bash
+        env:
+          GHCR_USERNAME: ${{ secrets.GHCR_USERNAME }}
+          GHCR_TOKEN: ${{ secrets.GHCR_TOKEN }}
+          GITHUB_ACTOR: ${{ github.actor }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ -n "${GHCR_USERNAME:-}" && -n "${GHCR_TOKEN:-}" ]]; then
+            echo "${GHCR_TOKEN}" | helm registry login ghcr.io -u "${GHCR_USERNAME}" --password-stdin
+          elif [[ -n "${GITHUB_ACTOR:-}" && -n "${GITHUB_TOKEN:-}" ]]; then
+            echo "${GITHUB_TOKEN}" | helm registry login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
+          else
+            echo "No GHCR credentials available; proceeding without helm registry login."
+          fi
+
+      - name: Helm render validation
+        shell: bash
+        run: |
+          set -euo pipefail
+          release="${{ inputs.app }}-${{ inputs.environment }}"
+          chart_ref="${{ steps.vars.outputs.chart_ref }}"
+
+          cmd=(helm template "$release" "$chart_ref")
+          if [[ -n "${{ inputs.chart_version }}" ]]; then
+            cmd+=("--version" "${{ inputs.chart_version }}")
+          fi
+          if [[ -n "${{ inputs.values_file }}" ]]; then
+            cmd+=("-f" "${{ inputs.values_file }}")
+          fi
+          if [[ -n "${{ inputs.image_repository }}" ]]; then
+            cmd+=("--set" "image.repository=${{ inputs.image_repository }}")
+          fi
+          cmd+=("--set" "image.tag=${{ inputs.image_tag }}")
+          "${cmd[@]}" >/dev/null
+
+      - name: Configure kubeconfig
+        if: ${{ inputs.deploy }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "${{ secrets.KUBE_CONFIG_B64 }}" ]]; then
+            echo "KUBE_CONFIG_B64 is required when deploy=true"
+            exit 1
+          fi
+          mkdir -p ~/.kube
+          echo "${{ secrets.KUBE_CONFIG_B64 }}" | base64 -d > ~/.kube/config
+
+      - name: Helm deploy
+        if: ${{ inputs.deploy }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          release="${{ inputs.app }}-${{ inputs.environment }}"
+          namespace="demo-${{ inputs.environment }}"
+          chart_ref="${{ steps.vars.outputs.chart_ref }}"
+
+          kubectl create namespace "$namespace" --dry-run=client -o yaml | kubectl apply -f -
+
+          cmd=(helm upgrade --install "$release" "$chart_ref" --namespace "$namespace")
+          if [[ -n "${{ inputs.chart_version }}" ]]; then
+            cmd+=("--version" "${{ inputs.chart_version }}")
+          fi
+          if [[ -n "${{ inputs.values_file }}" ]]; then
+            cmd+=("-f" "${{ inputs.values_file }}")
+          fi
+          if [[ -n "${{ inputs.image_repository }}" ]]; then
+            cmd+=("--set" "image.repository=${{ inputs.image_repository }}")
+          fi
+          cmd+=("--set" "image.tag=${{ inputs.image_tag }}")
+          "${cmd[@]}"

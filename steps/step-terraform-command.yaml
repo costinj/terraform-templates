@@ -1,0 +1,185 @@
+parameters:
+  - name: environment
+    type: string
+  - name: command
+    type: string
+    values:
+      - apply
+      - destroy
+      - output
+      - plan
+      - validate
+  - name: terraform_directory
+    type: string
+  - name: terraform_install
+    type: boolean
+    default: true
+  - name: terraform_output_behavior
+    type: string
+    default: flatten
+    values:
+      - ignore
+      - stringify
+      - flatten
+      - file
+  - name: terraform_output_exclude_list
+    type: object
+    default: []
+  - name: terraform_state_filename
+    type: string
+    default: ''
+  - name: terraform_state_filename_decorator
+    type: string
+    default: ''
+  - name: backend_config_key
+    type: string
+    default: ''
+  - name: terraform_variables_string
+    type: string
+    default: ''
+  - name: terraform_version
+    type: string
+  - name: pipeline_artifacts
+    type: object
+    default: []
+  - name: service_name
+    type: string
+    default: ''
+  - name: skip_aws_alias_lookup
+    type: boolean
+    default: false
+  - name: lane
+    type: string
+    default: ''
+  - name: init_args
+    type: boolean
+    default: true
+  - name: use_plan_file
+    type: boolean
+    default: false
+  - name: plan_file
+    type: string
+    default: tfplan
+
+steps:
+  - ${{ each pipeline_artifact in parameters.pipeline_artifacts }}:
+    - task: DownloadPipelineArtifact@2
+      displayName: "Download Artifact: ${{ pipeline_artifact }}"
+      inputs:
+        artifact: ${{ pipeline_artifact }}
+        path: ${{ parameters.terraform_directory }}
+
+  - ${{ if parameters.terraform_install }}:
+    - bash: |
+        set -euo pipefail
+        desired="${{ parameters.terraform_version }}"
+
+        if command -v terraform >/dev/null 2>&1; then
+          current="$(terraform version -json | jq -r '.terraform_version' 2>/dev/null || true)"
+          if [[ "$current" == "$desired" ]]; then
+            echo "Terraform $desired already installed"
+            exit 0
+          fi
+        fi
+
+        echo "Installing Terraform $desired"
+        os="linux"
+        arch="amd64"
+        url="https://releases.hashicorp.com/terraform/${desired}/terraform_${desired}_${os}_${arch}.zip"
+        curl -fsSL "$url" -o /tmp/terraform.zip
+        unzip -o /tmp/terraform.zip -d /tmp >/dev/null
+        install -m 0755 /tmp/terraform /usr/local/bin/terraform 2>/dev/null || {
+          mkdir -p "$(Agent.TempDirectory)/bin"
+          install -m 0755 /tmp/terraform "$(Agent.TempDirectory)/bin/terraform"
+          echo "##vso[task.prependpath]$(Agent.TempDirectory)/bin"
+        }
+        terraform version
+      displayName: Install Terraform (Portable)
+
+  - ${{ if in(parameters.command, 'apply', 'destroy', 'plan', 'output') }}:
+    - bash: |
+        set -euo pipefail
+        cwd="${{ parameters.terraform_directory }}"
+        env_name="${{ parameters.environment }}"
+        cmd="${{ parameters.command }}"
+        var_args="${{ parameters.terraform_variables_string }}"
+
+        cd "$cwd"
+
+        state_key='${{ parameters.backend_config_key }}'
+        if [[ -z "$state_key" && "${{ parameters.init_args }}" == "true" ]]; then
+          alias_part=""
+          if [[ "${{ parameters.skip_aws_alias_lookup }}" != "true" ]] && command -v aws >/dev/null 2>&1; then
+            alias_raw="$(aws iam list-account-aliases --query 'AccountAliases[0]' --output text 2>/dev/null || true)"
+            alias_part="$(echo "$alias_raw" | awk -F'-' '{print $2}')"
+          fi
+
+          team_project="${SYSTEM_TEAMPROJECT:-local-project}"
+          team_project="$(echo "$team_project" | tr '[:upper:]' '[:lower:]' | sed 's/[. ]/-/g')"
+          repo_name="${BUILD_REPOSITORY_NAME:-repo}"
+          service='${{ parameters.service_name }}'
+          lane='${{ parameters.lane }}'
+          state_file='${{ parameters.terraform_state_filename }}'
+          decorator='${{ parameters.terraform_state_filename_decorator }}'
+
+          if [[ -z "$state_file" ]]; then
+            if [[ -n "$decorator" ]]; then
+              state_file="${env_name}-${decorator}${lane}.tfstate"
+            else
+              state_file="${env_name}${lane}.tfstate"
+            fi
+          fi
+          [[ "$state_file" == *.tfstate ]] || state_file="${state_file}.tfstate"
+
+          base_path="${team_project}/${repo_name}"
+          if [[ -n "$service" ]]; then
+            base_path="${base_path}/${service}"
+          fi
+          if [[ -n "$alias_part" && "$alias_part" != "None" ]]; then
+            state_key="${alias_part}/${base_path}/${state_file}"
+          else
+            state_key="${base_path}/${state_file}"
+          fi
+        fi
+
+        init_cmd=(terraform init -no-color)
+        if [[ -n "$state_key" ]]; then
+          init_cmd+=("-backend-config=key=${state_key}")
+        fi
+        "${init_cmd[@]}"
+
+        terraform workspace select "$env_name" >/dev/null 2>&1 || terraform workspace new "$env_name"
+
+        case "$cmd" in
+          plan)
+            terraform plan -no-color -out='${{ parameters.plan_file }}' $var_args
+            ;;
+          apply)
+            if [[ "${{ parameters.use_plan_file }}" == "true" ]]; then
+              terraform apply -no-color -auto-approve '${{ parameters.plan_file }}'
+            else
+              terraform apply -no-color -auto-approve $var_args
+            fi
+            ;;
+          destroy)
+            terraform destroy -no-color -auto-approve $var_args
+            ;;
+          output)
+            if [[ "${{ parameters.terraform_output_behavior }}" == "ignore" ]]; then
+              terraform output -no-color >/dev/null
+            elif [[ "${{ parameters.terraform_output_behavior }}" == "file" ]]; then
+              terraform output -json > terraform-output.json
+            else
+              terraform output -json
+            fi
+            ;;
+        esac
+      displayName: Terraform ${{ parameters.command }} for ${{ upper(parameters.environment) }}
+
+  - ${{ if eq(parameters.command, 'validate') }}:
+    - bash: |
+        set -euo pipefail
+        cd '${{ parameters.terraform_directory }}'
+        terraform init -backend=false -no-color
+        TF_WORKSPACE=${{ parameters.environment }} terraform validate -no-color
+      displayName: Terraform Validate for ${{ upper(parameters.environment) }}

@@ -1,0 +1,159 @@
+parameters:
+  - name: agent_pool
+    type: string
+    default: linux
+  - name: artifactory_server
+    type: string
+    default: registry.example.local
+  - name: build_id
+    type: string
+    default: $(Build.BuildId)
+  - name: build_repository_name
+    type: string
+    default: $(Build.Repository.Name)
+  - name: dockerfile
+    type: string
+    default: Dockerfile
+  - name: docker_artifactory_repository
+    type: string
+  - name: docker_context
+    type: string
+    default: ''
+  - name: docker_push
+    type: boolean
+    default: true
+  - name: service_connection_artifactory
+    type: string
+    default: '' #Default to empty string for cases where we build without push
+  - name: service_connection_docker
+    type: string
+  - name: service_connection_prisma
+    type: string
+    default: ''
+  - name: enable_prisma_scan
+    type: boolean
+    default: true
+  - name: service_name
+    type: string
+    default: ''
+  - name: aws_region
+    type: string
+    default: us-east-1
+  - name: build_definition_name
+    type: string
+    default: $(Build.DefinitionName)
+  - name: build_number
+    type: string
+    default: $(Build.BuildNumber)
+  - name: docker_ecr_repository
+    type: string
+    default: ''
+  - name: stage_name
+    type: string
+    default: 'stg_build'
+  - name: depends_on
+    type: string
+    default: ''
+  - name: docker_build_arguments
+    type: string
+    default: ''
+  - name: use_auth_vault_v2
+    type: boolean
+    default: false
+  - name: vault_service_endpoint
+    type: string
+    default: ''
+  - name: build_agent_role
+    type: string
+    default: ''
+  - name: docker_buildkit
+    type: number
+    default: 0
+  - name: code_coverage
+    type: boolean
+    default: false
+  - name: code_coverage_docker_path
+    type: string
+    default: '/coverage'
+  - name: code_coverage_file
+    type: string
+    default: 'coverage.cobertura.xml'
+  - name: code_coverage_tool
+    type: string
+    default: 'Cobertura'
+    values:
+    - Cobertura
+    - JaCoCo
+  - name: helm_chart_directory
+    type: string
+    default: ''
+  - name: pre_docker_build_steps
+    type: stepList
+    default: []
+  # Deletes the local docker image after pushing
+  - name: cleanup_local_image
+    type: boolean
+    default: true
+
+stages:
+  - stage: ${{ parameters.stage_name }}
+    displayName: Build
+    ${{ if eq(parameters.depends_on, '[]') }}:
+      dependsOn: []
+    ${{ if and(ne(parameters.depends_on, '[]'), gt(length(parameters.depends_on), 0)) }}: # elseif isn't supported in onprem Azure DevOps :/
+      dependsOn: ${{ parameters.depends_on }}
+    jobs:
+      - job: job_build
+        displayName: Build
+        pool: ${{ parameters.agent_pool }}
+        workspace:
+          clean: all
+        steps:
+          - template: ../steps/step-docker-build.yaml
+            parameters:
+              artifactory_server: ${{ parameters.artifactory_server }}
+              build_id: ${{ parameters.build_id }}
+              build_repository_name: ${{ parameters.build_repository_name }}
+              dockerFile: ${{ parameters.dockerfile }}
+              docker_artifactory_repository: ${{ parameters.docker_artifactory_repository }}
+              docker_build_arguments: ${{ parameters.docker_build_arguments }}
+              docker_buildkit: ${{ parameters.docker_buildkit }}
+              docker_context: ${{ parameters.docker_context }}
+              service_connection_docker: ${{ parameters.service_connection_docker }}
+              service_connection_prisma: ${{ parameters.service_connection_prisma }}
+              enable_prisma_scan: ${{ parameters.enable_prisma_scan }}
+              service_name: ${{ parameters.service_name }}
+              pre_docker_build_steps: ${{ parameters.pre_docker_build_steps }}
+          - ${{ if parameters.code_coverage }}:
+            - task: CmdLine@2
+              displayName: Extract Code Coverage Report from Docker Image
+              inputs:
+                ${{ if gt(length(parameters.service_name), 0) }}:
+                  script: |
+                    docker create -ti --name coverage-${{ parameters.build_repository_name }}-${{ parameters.service_name }} ${{ parameters.artifactory_server }}/${{ parameters.docker_artifactory_repository }}/${{ parameters.build_repository_name }}-${{ parameters.service_name }}:${{ parameters.build_id }}
+                    docker cp coverage-${{ parameters.build_repository_name }}-${{ parameters.service_name }}:${{ parameters.code_coverage_docker_path }}/${{ parameters.code_coverage_file }} $(Build.ArtifactStagingDirectory)/${{ parameters.code_coverage_file }}
+                    docker rm -fv coverage-${{ parameters.build_repository_name }}-${{ parameters.service_name }}
+                ${{ if eq(length(parameters.service_name), 0) }}:
+                  script: |
+                    docker create -ti --name coverage-${{ parameters.build_repository_name }} ${{ parameters.artifactory_server }}/${{ parameters.docker_artifactory_repository }}/${{ parameters.build_repository_name }}:${{ parameters.build_id }}
+                    docker cp coverage-${{ parameters.build_repository_name }}:${{ parameters.code_coverage_docker_path }}/${{ parameters.code_coverage_file }} $(Build.ArtifactStagingDirectory)/${{ parameters.code_coverage_file }}
+                    docker rm -fv coverage-${{ parameters.build_repository_name }}
+            - task: PublishCodeCoverageResults@1
+              displayName: PublishCodeCoverageResults
+              inputs:
+                summaryFileLocation: $(Build.ArtifactStagingDirectory)/${{ parameters.code_coverage_file }}
+                codeCoverageTool: ${{ parameters.code_coverage_tool }}
+          - ${{ if parameters.docker_push }}:
+            - template: ../steps/step-docker-push.yaml
+              parameters:
+                docker_artifactory_repository: ${{ parameters.docker_artifactory_repository }}
+                service_connection_artifactory: ${{ parameters.service_connection_artifactory }}
+                service_name: ${{ parameters.service_name }}
+                artifactory_server: ${{ parameters.artifactory_server }}
+                aws_region: ${{ parameters.aws_region }}
+                build_definition_name: ${{ parameters.build_definition_name }}
+                build_id: ${{ parameters.build_id }}
+                build_number: ${{ parameters.build_number }}
+                build_repository_name: ${{ parameters.build_repository_name }}
+                helm_chart_directory: ${{ parameters.helm_chart_directory }}
+                cleanup_local_image: ${{ parameters.cleanup_local_image }}

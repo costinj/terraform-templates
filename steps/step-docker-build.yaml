@@ -1,0 +1,98 @@
+parameters:
+  - name: artifactory_server
+    type: string
+    default: registry.example.local
+  - name: build_id
+    type: string
+    default: $(Build.BuildId)
+  - name: build_repository_name
+    type: string
+    default: $(Build.Repository.Name)
+  - name: docker_artifactory_repository
+    type: string
+  - name: docker_context
+    type: string
+    default: ''
+  - name: prisma_scan_teams_webhook_url
+    type: string
+    default: ''
+  - name: service_connection_docker
+    type: string
+  - name: service_connection_prisma
+    type: string
+    default: ''
+  - name: enable_prisma_scan
+    type: boolean
+    default: true
+  - name: security_scan_command
+    type: string
+    default: ''
+  - name: fail_if_scanner_missing
+    type: boolean
+    default: false
+  - name: dockerFile
+    type: string
+    default: Dockerfile
+  - name: service_name
+    type: string
+    default: ''
+  - name: docker_build_arguments
+    type: string
+    default: ''
+  - name: docker_buildkit
+    type: number
+    default: 0
+  - name: pre_docker_build_steps
+    type: stepList
+    default: []
+
+steps:
+  - ${{ parameters.pre_docker_build_steps }}
+  - task: Docker@0
+    displayName: Docker Build
+    env:
+      DOCKER_BUILDKIT: ${{ parameters.docker_buildkit }}
+    inputs:
+      containerregistrytype: Container Registry
+      buildArguments: ${{ parameters.docker_build_arguments }}
+      dockerRegistryConnection: ${{ parameters.service_connection_docker }}
+      dockerFile: ${{ parameters.dockerFile }}
+      ${{ if gt(length(parameters.service_name), 0) }}:
+        # service_name is set when using a monorepo strategy, so it must be included in the imageName
+        imageName: ${{ parameters.artifactory_server }}/${{ parameters.docker_artifactory_repository }}/${{ lower(parameters.build_repository_name) }}-${{ lower(parameters.service_name) }}:${{ parameters.build_id }}
+      ${{ if eq(length(parameters.service_name), 0) }}:
+        imageName: ${{ parameters.artifactory_server }}/${{ parameters.docker_artifactory_repository }}/${{ lower(parameters.build_repository_name) }}:${{ parameters.build_id }}
+      qualifyImageName: false
+      ${{ if gt(length(parameters.docker_context), 0) }}:
+        context: ${{ parameters.docker_context }}
+        defaultContext: false
+      ${{ if eq(length(parameters.docker_context), 0) }}:
+        defaultContext: true
+  - ${{ if eq(parameters.enable_prisma_scan, true) }}:
+    - bash: |
+        set -euo pipefail
+
+        image_ref="${{ parameters.artifactory_server }}/${{ parameters.docker_artifactory_repository }}/${{ lower(parameters.build_repository_name) }}:${{ parameters.build_id }}"
+        if [[ -n "${{ parameters.service_name }}" ]]; then
+          image_ref="${{ parameters.artifactory_server }}/${{ parameters.docker_artifactory_repository }}/${{ lower(parameters.build_repository_name) }}-${{ lower(parameters.service_name) }}:${{ parameters.build_id }}"
+        fi
+
+        echo "Security scan target: ${image_ref}"
+
+        if [[ -n "${{ parameters.security_scan_command }}" ]]; then
+          # Caller-defined scanner command, e.g. \"trivy image --exit-code 1 $IMAGE_REF\".
+          export IMAGE_REF="${image_ref}"
+          eval "${{ parameters.security_scan_command }}"
+          exit 0
+        fi
+
+        if command -v trivy >/dev/null 2>&1; then
+          trivy image --severity HIGH,CRITICAL --exit-code 0 "${image_ref}"
+          exit 0
+        fi
+
+        echo "No scanner configured (security_scan_command) and trivy not found."
+        if [[ "${{ parameters.fail_if_scanner_missing }}" == "true" ]]; then
+          exit 1
+        fi
+      displayName: Container Security Scan (Portable)

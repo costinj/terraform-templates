@@ -1,0 +1,165 @@
+parameters:
+  - name: agent_pool
+    type: string
+  - name: aws_role_variable_group
+    type: string
+  - name: do_apply
+    type: boolean
+    default: true
+  - name: backend_config_key
+    type: string
+    default: ''
+  - name: do_destroy
+    type: boolean
+    default: false
+  - name: do_promote
+    type: boolean
+    default: false
+  - name: do_rollback
+    type: boolean
+    default: false
+  - name: environments
+    type: object
+  - name: extra_variables
+    type: object
+    default: { }
+  - name: terraform_directory
+    type: string
+    default: $(System.DefaultWorkingDirectory)/publish/terraform
+  - name: terraform_variables_string
+    type: string
+    default: ''
+  - name: terraform_version
+    type: string
+  - name: vault_auth_variable_group
+    type: string
+    default: ''
+  - name: enable_vault_auth
+    type: boolean
+    default: true
+  - name: custom_auth_steps
+    type: stepList
+    default: []
+  - name: use_auth_vault_v2
+    type: boolean
+    default: false
+  - name: vault_service_endpoint
+    type: string
+    default: ''
+  - name: build_agent_role
+    type: string
+    default: ''      
+  - name: pipeline_artifacts
+    type: object
+    default: []
+  - name: service_name
+    type: string
+    default: ''
+  - name: lane
+    type: string
+    default: ''
+  - name: timeout_in_minutes
+    type: number
+    default: 60
+  - name: terraform_state_filename
+    type: string
+    default: ''
+  - name: terraform_state_filename_decorator
+    type: string
+    default: ''
+  - name: pre_terraform_steps
+    type: stepList
+    default: []
+  - name: skip_aws_alias_lookup
+    type: boolean
+    default: false
+  - name: post_apply_steps
+    type: stepList
+    default: []
+  - name: shallow_clone
+    type: boolean
+    default: false
+  - name: stage_name
+    type: string
+    default: ''
+
+stages:
+  - template: ../stages/stage-terraform-validate.yaml
+    parameters:
+      agent_pool: ${{ parameters.agent_pool }}
+      environments: ${{ parameters.environments }}
+      lane: ${{ parameters.lane }}
+      pipeline_artifacts: ${{ parameters.pipeline_artifacts }}
+      service_name: ${{ parameters.service_name }}
+      terraform_directory: ${{ parameters.terraform_directory }}
+      terraform_version: ${{ parameters.terraform_version }}
+      pre_terraform_steps: ${{ parameters.pre_terraform_steps }}
+      shallow_clone: ${{ parameters.shallow_clone }}
+      stage_name: ${{ parameters.stage_name }}
+  - ${{ each service_specific_environment in parameters.environments }}:
+      - template: ../stages/stage-terraform-plan-apply.yaml
+        parameters:
+          agent_pool: ${{ parameters.agent_pool }}
+          timeout_in_minutes: ${{ parameters.timeout_in_minutes }}
+          aws_role_variable_group: ${{ parameters.aws_role_variable_group }}
+          do_apply: ${{ parameters.do_apply }}
+          environment: ${{ service_specific_environment }}
+          extra_variables: ${{ parameters.extra_variables }}
+          lane: ${{ parameters.lane }}
+          pipeline_artifacts: ${{ parameters.pipeline_artifacts }}
+          service_name: ${{ parameters.service_name }}
+          service_specific_environment: ${{ service_specific_environment }}
+          terraform_directory: ${{ parameters.terraform_directory }}
+          terraform_variables_string: ${{ parameters.terraform_variables_string }}
+          terraform_version: ${{ parameters.terraform_version }}
+          backend_config_key: ${{ parameters.backend_config_key }}
+          vault_auth_variable_group: ${{ parameters.vault_auth_variable_group }}
+          enable_vault_auth: ${{ parameters.enable_vault_auth }}
+          custom_auth_steps: ${{ parameters.custom_auth_steps }}
+          do_promote: ${{ parameters.do_promote}}
+          do_rollback: ${{ parameters.do_rollback}}
+          pre_terraform_steps: ${{ parameters.pre_terraform_steps }}
+          skip_aws_alias_lookup: ${{ parameters.skip_aws_alias_lookup }}
+          post_apply_steps: ${{ parameters.post_apply_steps }}
+          terraform_state_filename: ${{ parameters.terraform_state_filename }}
+          terraform_state_filename_decorator: ${{ parameters.terraform_state_filename_decorator }}
+          shallow_clone: ${{ parameters.shallow_clone }}
+          stage_name: ${{ parameters.stage_name }}
+          use_auth_vault_v2: ${{ parameters.use_auth_vault_v2 }}
+          ${{ if eq(service_specific_environment, 'dev') }}:
+            vault_service_endpoint: 'dev_${{ parameters.vault_service_endpoint }}'
+          ${{ if eq(service_specific_environment, 'tst') }}:
+            vault_service_endpoint: 'tst_${{ parameters.vault_service_endpoint }}'
+          ${{ if eq(service_specific_environment, 'prd') }}:
+            vault_service_endpoint: 'prd_${{ parameters.vault_service_endpoint }}'
+          ${{ if not(or(eq(service_specific_environment, 'dev'), eq(service_specific_environment, 'tst'), eq(service_specific_environment, 'prd'))) }}:
+            vault_service_endpoint: ${{ parameters.vault_service_endpoint }}
+          build_agent_role: ${{ parameters.build_agent_role }}
+      - ${{ if parameters.do_destroy }}:
+        - template: ../stages/stage-terraform-destroy.yaml
+          parameters:
+            agent_pool: ${{ parameters.agent_pool }}
+            timeout_in_minutes: ${{ parameters.timeout_in_minutes }}
+            aws_role_variable_group: ${{ parameters.aws_role_variable_group }}
+            environment: ${{ service_specific_environment }}
+            extra_variables: ${{ parameters.extra_variables }}
+            lane: ${{ parameters.lane }}
+            pipeline_artifacts: ${{ parameters.pipeline_artifacts }}
+            service_name: ${{ parameters.service_name }}
+            service_specific_environment: ${{ service_specific_environment }}
+            terraform_directory: ${{ parameters.terraform_directory }}
+            terraform_variables_string: ${{ parameters.terraform_variables_string }}
+            terraform_version: ${{ parameters.terraform_version }}
+            backend_config_key: ${{ parameters.backend_config_key }}
+            vault_auth_variable_group: ${{ parameters.vault_auth_variable_group }}
+            enable_vault_auth: ${{ parameters.enable_vault_auth }}
+            custom_auth_steps: ${{ parameters.custom_auth_steps }}
+            pre_terraform_steps: ${{ parameters.pre_terraform_steps }}
+            skip_aws_alias_lookup: ${{ parameters.skip_aws_alias_lookup }}
+            terraform_state_filename: ${{ parameters.terraform_state_filename }}
+            terraform_state_filename_decorator: ${{ parameters.terraform_state_filename_decorator }}
+            shallow_clone: ${{ parameters.shallow_clone }}
+            stage_name: ${{ parameters.stage_name }}
+            use_auth_vault_v2: ${{ parameters.use_auth_vault_v2 }}
+            vault_service_endpoint: ${{ parameters.vault_service_endpoint }}
+            build_agent_role: ${{ parameters.build_agent_role }}

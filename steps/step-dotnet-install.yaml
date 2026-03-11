@@ -1,0 +1,65 @@
+parameters:
+  - name: version
+    type: string
+    default: ''
+  - name: include_preview_versions
+    type: boolean
+    default: false
+  - name: working_directory
+    type: string
+    default: ''
+  - name: installation_path
+    type: string
+    default: ''
+  - name: use_dotnet_exe_semantics
+    type: boolean
+    default: true
+  - name: suppress_nuget_synthesis
+    type: boolean
+    default: false
+steps:
+# Synthesize a nuget.config, if one doesn't exist. This is needed to restore packages properly.
+- ${{ if not(parameters.suppress_nuget_synthesis) }}:
+  - template: ../steps/step-dotnet-nuget-config-synthesize.yaml
+    parameters:
+      working_directory: ${{ parameters.working_directory }}
+- ${{ if parameters.version }}:
+  - task: UseDotNet@2
+    displayName: 'Install .NET Core SDK (v${{ parameters.version }})'
+    inputs:
+      packageType: sdk
+      version: ${{ parameters.version }}
+      includePreviewVersions: ${{ parameters.include_preview_versions }}
+      installationPath: ${{ parameters.installation_path }}
+- ${{ if eq(parameters.version,'') }}:
+  - ${{ if parameters.use_dotnet_exe_semantics }}:
+    # see: https://docs.microsoft.com/en-us/dotnet/core/versions/selection
+    # Find the first global.json file by iteratively reverse-navigating from the current working directory until we reach the workspace root
+    - pwsh: |
+        New-Item -Force "$(Agent.TempDirectory)/UseDotNetGlobalJson" -ItemType Directory | out-null
+        echo "##[debug]Attempting to resolve global.json starting in '$pwd'."
+        while ($true) {
+          echo "##[debug]Looking in '$pwd'."
+          if (Test-Path global.json) {
+            echo "##[debug]Found global.json in '$pwd'."
+            Copy-Item global.json "$(Agent.TempDirectory)/UseDotNetGlobalJson/global.json"
+            break
+          }
+          cd ..
+          if ($pwd -notlike "$(Agent.WorkFolder)[\/]?*") {
+            echo "##[debug]Reached workspace root. Aborting..."
+            break;
+          }
+        }
+      workingDirectory: ${{ parameters.working_directory }}
+      displayName: Resolve global.json with dotnet.exe semantics
+  - task: UseDotNet@2
+    displayName: 'Install .NET Core SDK (global.json)'
+    inputs:
+      packageType: sdk
+      useGlobalJson: true
+      ${{ if parameters.use_dotnet_exe_semantics }}:
+        workingDirectory: $(Agent.TempDirectory)/UseDotNetGlobalJson
+      ${{ if not(parameters.use_dotnet_exe_semantics) }}:
+        workingDirectory: ${{ parameters.working_directory }}
+      installationPath: ${{ parameters.installation_path }}

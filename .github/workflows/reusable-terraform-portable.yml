@@ -1,0 +1,151 @@
+name: Reusable Terraform Portable
+
+on:
+  workflow_call:
+    inputs:
+      mode:
+        description: Run mode (pr or manual)
+        required: true
+        type: string
+      terraform_directory:
+        description: Terraform working directory
+        required: false
+        type: string
+        default: terraform
+      terraform_version:
+        description: Terraform version
+        required: false
+        type: string
+        default: "1.14.5"
+      workspace:
+        description: Terraform workspace
+        required: false
+        type: string
+        default: dev
+      backend_config_key:
+        description: Optional backend key override
+        required: false
+        type: string
+        default: ""
+      backend_disabled:
+        description: Disable backend for testing
+        required: false
+        type: boolean
+        default: true
+      tf_vars:
+        description: Optional extra terraform args
+        required: false
+        type: string
+        default: ""
+      apply:
+        description: Apply after plan
+        required: false
+        type: boolean
+        default: false
+      pr_terraform_directory:
+        description: Terraform directory used for PR mode
+        required: false
+        type: string
+        default: terraform
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  terraform_manual:
+    if: ${{ inputs.mode == 'manual' }}
+    runs-on: ubuntu-latest
+    env:
+      TF_IN_AUTOMATION: true
+      TF_INPUT: false
+      TERRAFORM_DIR: ${{ inputs.terraform_directory }}
+      TERRAFORM_WORKSPACE: ${{ inputs.workspace }}
+      TERRAFORM_EXTRA_ARGS: ${{ inputs.tf_vars }}
+      AWS_ROLE_TO_ASSUME: ${{ vars.AWS_ROLE_TO_ASSUME || '' }}
+      AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ inputs.terraform_version }}
+
+      - name: Configure AWS Credentials (Optional OIDC)
+        if: ${{ env.AWS_ROLE_TO_ASSUME != '' }}
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ env.AWS_ROLE_TO_ASSUME }}
+          aws-region: ${{ env.AWS_REGION || 'us-east-1' }}
+
+      - name: Terraform Init
+        working-directory: ${{ env.TERRAFORM_DIR }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          init_cmd=(terraform init -no-color)
+          if [[ "${{ inputs.backend_disabled }}" == "true" ]]; then
+            init_cmd+=("-backend=false")
+          elif [[ -n "${{ inputs.backend_config_key }}" ]]; then
+            init_cmd+=("-backend-config=key=${{ inputs.backend_config_key }}")
+          fi
+          "${init_cmd[@]}"
+
+      - name: Terraform Workspace
+        working-directory: ${{ env.TERRAFORM_DIR }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          terraform workspace select -or-create "$TERRAFORM_WORKSPACE"
+
+      - name: Terraform Validate
+        working-directory: ${{ env.TERRAFORM_DIR }}
+        run: terraform validate -no-color
+
+      - name: Terraform Plan
+        working-directory: ${{ env.TERRAFORM_DIR }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          extra=()
+          if [[ -n "${TERRAFORM_EXTRA_ARGS}" ]]; then
+            # shellcheck disable=SC2206
+            extra=(${TERRAFORM_EXTRA_ARGS})
+          fi
+          terraform plan -no-color -out=tfplan "${extra[@]}"
+
+      - name: Terraform Apply
+        if: ${{ inputs.apply && github.ref == 'refs/heads/main' }}
+        working-directory: ${{ env.TERRAFORM_DIR }}
+        run: terraform apply -no-color -auto-approve tfplan
+
+  terraform_pr:
+    if: ${{ inputs.mode == 'pr' }}
+    runs-on: ubuntu-latest
+    env:
+      TF_IN_AUTOMATION: true
+      TF_INPUT: false
+      TERRAFORM_DIR: ${{ inputs.pr_terraform_directory }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ inputs.terraform_version }}
+
+      - name: Terraform Init (No Backend)
+        working-directory: ${{ env.TERRAFORM_DIR }}
+        run: terraform init -no-color -backend=false
+
+      - name: Terraform Validate
+        working-directory: ${{ env.TERRAFORM_DIR }}
+        run: terraform validate -no-color
+
+      - name: Terraform Plan
+        working-directory: ${{ env.TERRAFORM_DIR }}
+        run: terraform plan -no-color

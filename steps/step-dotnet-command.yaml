@@ -1,0 +1,67 @@
+parameters:
+  - name: arguments
+    type: string
+    default: ''
+  - name: command
+    type: string
+    values:
+      - build
+      - custom
+      - pack
+      - publish
+      - push
+      - test
+  - name: continue_on_error
+    type: boolean
+    default: false
+  - name: custom
+    type: string
+    default: ''
+  - name: modifyOutputPath
+    type: boolean
+    default: true
+  - name: nuget_service_connection
+    type: string
+    default: ''
+  - name: projects
+    type: string
+    default: ''
+  - name: working_directory
+    type: string
+    default: ''
+  - name: zip_after_publish
+    type: boolean
+    default: false
+
+steps:
+  - ${{ if ne(parameters.command, 'pack') }}:
+    - task: DotNetCoreCLI@2
+      continueOnError: ${{ parameters.continue_on_error }}
+      displayName: 'dotnet ${{ parameters.command }}'
+      inputs:
+        arguments: ${{ parameters.arguments }}
+        command: ${{ parameters.command }}
+        custom: ${{ parameters.custom }}
+        externalEndpoint: ${{ parameters.nuget_service_connection }}
+        modifyOutputPath: ${{ parameters.modifyOutputPath }}
+        nugetFeedType: external
+        projects: ${{ parameters.projects }}
+        publishWebProjects: false   # This being true (the default) causes the projects argument to be skipped entirely and the task tries to find web projects in the entire repository
+        searchPatternPush: ${{ parameters.working_directory }}/**/*.nupkg
+        workingDirectory: ${{ parameters.working_directory }}
+        zipAfterPublish: ${{ parameters.zip_after_publish }}
+  - ${{ if eq(parameters.command, 'pack') }}:
+    # The arguments are quite wildly different for the pack command
+    # Ref. https://learn.microsoft.com/en-us/azure/devops/pipelines/tasks/reference/dotnet-core-cli-v2?view=azure-pipelines
+    - task: DotNetCoreCLI@2
+      continueOnError: ${{ parameters.continue_on_error }}
+      displayName: 'dotnet pack'
+      inputs:
+        command: pack
+        ${{ if or(contains(parameters.arguments, '-c Release'), contains(parameters.arguments, '--configuration Release')) }}:
+          configurationToPack: Release
+        ${{ if contains(parameters.arguments, '--no-build') }}:
+          nobuild: true
+        packagesToPack: ${{ parameters.projects }}
+        packDirectory: $(Build.ArtifactStagingDirectory)/nupkgs
+        workingDirectory: ${{ parameters.working_directory }}
